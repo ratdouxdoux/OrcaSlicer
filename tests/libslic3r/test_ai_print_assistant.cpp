@@ -31,9 +31,15 @@ struct Fixture
     AI::Context context() const { return AI::capture_context(inherited, *object); }
 };
 
-json proposal_json(const AI::Context& context, const json& changes, const std::string& outcome = "propose_changes")
+// Changes written as key and value get a reason, as every change must have one.
+json proposal_json(const AI::Context& context, json changes, const std::string& outcome = "propose_changes")
 {
-    return {{"schema_version", 1},
+    const json reason = {{"why", "The user asked for it."}, {"basis", "user_request"}, {"reference", "Change this setting."}, {"impact", "small"}};
+    for (auto& change : changes)
+        for (const auto& [field, value] : reason.items())
+            if (change.is_object() && !change.contains(field))
+                change[field] = value;
+    return {{"schema_version", 2},
             {"context_id", context.id},
             {"object_id", context.public_context.at("object_id")},
             {"outcome", outcome},
@@ -181,6 +187,41 @@ TEST_CASE("Assistant puts decisions to the user as options", "[AIPrintAssistant]
                                                                          request["system"][0]["text"].get<std::string>();
         CHECK(system.find("call ask_user with the options") != std::string::npos);
     }
+}
+
+TEST_CASE("Assistant proposals carry a reason for every change", "[AIPrintAssistant][fast]")
+{
+    Fixture    fixture;
+    const auto context  = fixture.context();
+    const auto document = proposal_json(context, {{{"key", "min_feature_size"},
+                                                   {"value", 15},
+                                                   {"why", "Keeps the fine lettering."},
+                                                   {"basis", "feature"},
+                                                   {"reference", "fine_detail-1"},
+                                                   {"impact", "medium"}},
+                                                  {{"key", "wall_generator"},
+                                                   {"value", "arachne"},
+                                                   {"why", "The minimum feature size needs Arachne walls."},
+                                                   {"basis", "dependency"},
+                                                   {"reference", "min_feature_size"},
+                                                   {"impact", "small"}}});
+    const auto proposal = AI::parse_proposal(document.dump());
+    REQUIRE(proposal.notes.size() == 2);
+    const auto& note = proposal.notes.at("min_feature_size");
+    CHECK(note.why == "Keeps the fine lettering.");
+    CHECK(note.basis == "feature");
+    CHECK(note.reference == "fine_detail-1");
+    CHECK(note.impact == "medium");
+    CHECK(proposal.notes.at("wall_generator").reference == "min_feature_size");
+
+    const auto schema = AI::proposal_schema();
+    CHECK(schema["properties"]["schema_version"]["enum"] == json({2}));
+    CHECK(schema["properties"]["changes"]["items"]["required"] == json({"key", "value", "why", "basis", "reference", "impact"}));
+    CHECK(schema["properties"]["changes"]["items"]["properties"]["basis"]["enum"] == json(AI::change_bases()));
+    const std::string system = json::parse(AI::make_chat_request(AI::Provider::Anthropic, "claude-sonnet-5-5",
+                                                                 json::array({AI::chat_user_message(AI::Provider::Anthropic, "Help")})))
+                                   ["system"][0]["text"];
+    CHECK(system.find("change only what a detected feature") != std::string::npos);
 }
 
 TEST_CASE("Assistant changes keep-default settings only with the user's confirmation", "[AIPrintAssistant][fast]")
@@ -621,7 +662,11 @@ TEST_CASE("Assistant strictly parses untrusted changes", "[AIPrintAssistant][fas
     auto    document = proposal_json(fixture.context(), {{{"key", "min_feature_size"}, {"value", 15}}});
     SECTION("Unknown setting") { document["changes"][0]["key"] = "invented_setting"; }
     SECTION("Machine setting") { document["changes"][0]["key"] = "nozzle_diameter"; }
-    SECTION("Credential") { document["changes"][0] = {{"key", "printhost_apikey"}, {"value", "secret"}}; }
+    SECTION("Credential")
+    {
+        document["changes"][0]["key"]   = "printhost_apikey";
+        document["changes"][0]["value"] = "secret";
+    }
     SECTION("Numeric string") { document["changes"][0]["value"] = "15"; }
     SECTION("Percent string") { document["changes"][0]["value"] = "15%"; }
     SECTION("Boolean instead of number") { document["changes"][0]["value"] = true; }
@@ -631,8 +676,22 @@ TEST_CASE("Assistant strictly parses untrusted changes", "[AIPrintAssistant][fas
     SECTION("Unknown action") { document["outcome"] = "print"; }
     SECTION("Extra scope field") { document["scope"] = "global"; }
     SECTION("Missing context") { document.erase("context_id"); }
-    SECTION("Wrong schema type") { document["schema_version"] = "1"; }
-    SECTION("Case-sensitive enum") { document["changes"][0] = {{"key", "wall_generator"}, {"value", "Arachne"}}; }
+    SECTION("Wrong schema type") { document["schema_version"] = "2"; }
+    SECTION("Earlier schema") { document["schema_version"] = 1; }
+    SECTION("No reason") { document["changes"][0].erase("why"); }
+    SECTION("Empty reason") { document["changes"][0]["why"] = ""; }
+    SECTION("Unknown basis") { document["changes"][0]["basis"] = "intuition"; }
+    SECTION("Unknown impact") { document["changes"][0]["impact"] = "huge"; }
+    SECTION("A dependency on a setting that is not changed")
+    {
+        document["changes"][0]["basis"]     = "dependency";
+        document["changes"][0]["reference"] = "wall_loops";
+    }
+    SECTION("Case-sensitive enum")
+    {
+        document["changes"][0]["key"]   = "wall_generator";
+        document["changes"][0]["value"] = "Arachne";
+    }
     SECTION("Empty proposed group") { document["changes"] = json::array(); }
     SECTION("Advice containing changes") { document["outcome"] = "no_change"; }
     CHECK_THROWS(AI::parse_proposal(document.dump()));

@@ -482,16 +482,36 @@ json parse_json(const std::string& text, size_t size_limit)
     }
 }
 
+const std::vector<std::string>& change_bases()
+{
+    static const std::vector<std::string> bases = {"feature", "slicer_warning", "user_request", "knowledge", "dependency"};
+    return bases;
+}
+
 json proposal_schema()
 {
     // A string payload holds typed JSON. This avoids unbounded recursive schemas
     // on providers while allowing every slicer scalar, vector and point type.
-    const json change_properties = {{"key", {{"type", "string"}}}, {"value", {{"type", {"number", "string", "boolean"}}}}};
-    const json change_schema     = {{"type", "object"},
-                                    {"additionalProperties", false},
-                                    {"required", {"key", "value"}},
-                                    {"properties", change_properties}};
-    const json properties        = {{"schema_version", {{"type", "integer"}, {"enum", {1}}}},
+    const json change_properties =
+        {{"key", {{"type", "string"}}},
+         {"value", {{"type", {"number", "string", "boolean"}}}},
+         {"why", {{"type", "string"}, {"description", "One sentence for the user, in their language: what this change is for."}}},
+         {"basis",
+          {{"type", "string"},
+           {"enum", change_bases()},
+           {"description", "What the change rests on: a feature from get_model_features, a slicer warning, the user's own "
+                           "request, a knowledge entry, or dependency when another change in this proposal requires it."}}},
+         {"reference",
+          {{"type", "string"},
+           {"description", "For feature the feature id; for slicer_warning its code or text; for user_request the user's words; "
+                           "for knowledge the entry id; for dependency the other setting's key."}}},
+         {"impact",
+          {{"type", "string"}, {"enum", {"small", "medium", "large"}}, {"description", "How far you expect the print to change."}}}};
+    const json change_schema = {{"type", "object"},
+                                {"additionalProperties", false},
+                                {"required", {"key", "value", "why", "basis", "reference", "impact"}},
+                                {"properties", change_properties}};
+    const json properties    = {{"schema_version", {{"type", "integer"}, {"enum", {2}}}},
                                     {"context_id", {{"type", "string"}}},
                                     {"object_id", {{"type", "string"}}},
                                     {"outcome", {{"type", "string"}, {"enum", {"propose_changes", "ask_question", "no_change"}}}},
@@ -507,7 +527,7 @@ Proposal parse_proposal(const std::string& text)
 {
     const json document = parse_json(text);
     require_fields(document, {"schema_version", "context_id", "object_id", "outcome", "explanation", "changes"});
-    if (!document["schema_version"].is_number_integer() || document["schema_version"] != 1)
+    if (!document["schema_version"].is_number_integer() || document["schema_version"] != 2)
         throw std::runtime_error("The proposal uses an unsupported schema version.");
     Proposal proposal;
     proposal.context_id  = string_field(document, "context_id", 64);
@@ -521,7 +541,7 @@ Proposal parse_proposal(const std::string& text)
         (proposal.outcome == "propose_changes") == changes.empty())
         throw std::runtime_error("The proposal outcome does not match its setting changes.");
     for (const auto& change : changes) {
-        require_fields(change, {"key", "value"});
+        require_fields(change, {"key", "value", "why", "basis", "reference", "impact"});
         const auto key = string_field(change, "key", 80);
         if (proposal.changes.has(key))
             throw std::runtime_error("The proposal changes the same setting more than once.");
@@ -537,7 +557,20 @@ Proposal parse_proposal(const std::string& text)
             value = parse_json(value.get<std::string>());
         }
         assign_setting(proposal.changes, key, value);
+        ChangeNote note{string_field(change, "why", 400), string_field(change, "basis", 32), string_field(change, "reference", 400),
+                        string_field(change, "impact", 16)};
+        const auto& bases = change_bases();
+        if (std::find(bases.begin(), bases.end(), note.basis) == bases.end())
+            throw std::runtime_error("Each change needs a basis: feature, slicer_warning, user_request, knowledge or dependency.");
+        if (note.impact != "small" && note.impact != "medium" && note.impact != "large")
+            throw std::runtime_error("Each change needs an impact: small, medium or large.");
+        proposal.notes.emplace(key, std::move(note));
     }
+    // A change made for another one must name a setting this proposal changes.
+    for (const auto& [key, note] : proposal.notes)
+        if (note.basis == "dependency" && (note.reference == key || !proposal.changes.has(note.reference)))
+            throw std::runtime_error("The change to " + key + " names " + note.reference +
+                                     " as its reason, which this proposal does not change.");
     return proposal;
 }
 

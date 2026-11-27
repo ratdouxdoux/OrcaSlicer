@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <atomic>
+#include <boost/algorithm/string/classification.hpp>
+#include <boost/algorithm/string/split.hpp>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -168,6 +170,30 @@ wxFont code_font()
     static const bool consolas = wxFontEnumerator::IsValidFacename("Consolas");
     auto              info     = wxFontInfo(Label::Body_14.GetPointSize()).Family(wxFONTFAMILY_TELETYPE);
     return wxFont(consolas ? info.FaceName("Consolas") : info);
+}
+
+// One list item per changed setting: its old and new value, the reason the
+// assistant gave, the effect it expects and what the slicer says the setting does.
+wxString change_list(const AI::Context& context, const AI::Proposal& proposal, const t_config_option_keys& keys)
+{
+    wxString text;
+    for (const auto& key : keys) {
+        const auto* def = print_config_def.get(key);
+        text += wxString::Format("- **%s** (`%s`): %s  ->  %s\n", _(def->label), from_utf8(key),
+                                 from_utf8(AI::setting_value(context.effective, key).dump()),
+                                 from_utf8(AI::setting_value(proposal.changes, key).dump()));
+        if (const auto note = proposal.notes.find(key); note != proposal.notes.end()) {
+            const auto impact = note->second.impact == "small" ? _L("small") : note->second.impact == "large" ? _L("large") : _L("medium");
+            text += "  " + wxString::Format(_L("Why: %s"), from_utf8(note->second.why)) + "\n";
+            text += "  " + wxString::Format(_L("Expected effect: %s"), impact) + "\n";
+        }
+        auto about = _(def->tooltip).BeforeFirst('\n');
+        if (about.length() > 180)
+            about = about.Left(177) + "...";
+        if (!about.empty())
+            text += "  " + wxString::Format(_L("What it does: %s"), about) + "\n";
+    }
+    return text;
 }
 
 // Edit scopes in the order of the scope combo box. Printer settings have no
@@ -393,6 +419,7 @@ private:
     void          remove_image();
     void          preview_image();
     void          display_proposal(AI::Proposal proposal, const t_config_option_keys& confirmed_defaults = {});
+    void          check_change_notes(const AI::Proposal& proposal) const;
     void          begin_preview();
     void          end_preview_if_edited();
     void          record_preview();
@@ -1703,10 +1730,8 @@ bool AIPrintAssistantPanel::request_defaults(const AI::ChatToolCall& call, const
     // Ask only about a proposal that would otherwise go through.
     AI::Transaction checked;
     AI::prepare_apply(context, proposal, checked, keys);
-    wxString changes;
-    for (const auto& key : keys)
-        changes += from_utf8("- **" + print_config_def.get(key)->label + "** (" + key + "): " + AI::setting_value(context.effective, key).dump() +
-                             "  ->  " + AI::setting_value(proposal.changes, key).dump() + "\n");
+    check_change_notes(proposal);
+    const wxString changes = change_list(context, proposal, keys);
     Confirmation confirmation;
     confirmation.call    = call;
     confirmation.stopped = {{"status", "stopped"}, {"message", "The user stopped the assistant without answering. No settings changed."}};
@@ -2280,6 +2305,7 @@ void AIPrintAssistantPanel::display_proposal(AI::Proposal proposal, const t_conf
         add_message(_L("Assistant"), from_utf8(proposal.explanation));
         return;
     }
+    check_change_notes(proposal);
     AI::Transaction transaction;
     auto            candidate = AI::prepare_apply(context, proposal, transaction, confirmed_defaults);
     if (target_tab())
@@ -2302,7 +2328,32 @@ void AIPrintAssistantPanel::display_proposal(AI::Proposal proposal, const t_conf
     }
     if (context.scope != AI::Scope::Object)
         m_tool_summary += "\n\n" + _L("This preview affects the edited preset and objects that use it.");
+    // The same changes where the user sees them without opening the activity:
+    // values, the reason for each and what the setting does.
+    auto* card = add_card(_L("Settings changed in the preview"));
+    add_text(card, change_list(context, proposal, transaction.changed_keys) +
+                       (context.scope != AI::Scope::Object ? "\n" + _L("This preview affects the edited preset and objects that use it.") :
+                                                             wxString()));
     layout_chat();
+}
+
+// A change that cites a feature must cite one get_model_features reported, so a
+// reason cannot be made up from an id the model never read.
+void AIPrintAssistantPanel::check_change_notes(const AI::Proposal& proposal) const
+{
+    if (proposal.object_id.empty())
+        return;
+    for (const auto& [key, note] : proposal.notes) {
+        if (note.basis != "feature")
+            continue;
+        std::vector<std::string> ids;
+        boost::split(ids, note.reference, boost::is_any_of(", "), boost::token_compress_on);
+        for (const auto& id : ids)
+            if (!id.empty() && !ai_reported_feature(proposal.object_id, id))
+                throw std::runtime_error("The change to " + key + " cites the feature " + id +
+                                         ", which get_model_features has not reported for this object. Read it, then cite an id "
+                                         "from its result, or give another basis.");
+    }
 }
 
 void AIPrintAssistantPanel::display_model_operation(AI::ModelOperation operation)

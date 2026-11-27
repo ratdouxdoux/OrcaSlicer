@@ -679,6 +679,14 @@ const ModelVolume& ai_generated_part(Plater& plater, const std::string& object_i
     throw std::runtime_error("The object no longer exists. Read get_model_context again.");
 }
 
+bool ai_reported_feature(const std::string& object_id, const std::string& feature_id)
+{
+    const auto report = feature_reports().find(object_id);
+    return report != feature_reports().end() &&
+           std::any_of(report->second.features.begin(), report->second.features.end(),
+                       [&](const AIPrintAssistant::ModelFeature& feature) { return feature.id == feature_id; });
+}
+
 AIFeatureDetection::AIFeatureDetection(Plater& plater, const json& arguments)
 {
     if (!arguments.is_object() || !arguments.contains("object_id") || !arguments["object_id"].is_string())

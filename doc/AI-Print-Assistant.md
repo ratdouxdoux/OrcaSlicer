@@ -66,6 +66,19 @@ The Snapmaker AI Gateway is one OpenAI-compatible endpoint, `http://ai-gateway.s
 
 The experts found replies hard to scan and choices easy to miss. The prompt asks for the result first in at most three sentences, then only what the user needs, without repeating the list of changes that the app's card already shows. A choice between ways forward goes last, as one `ask_user` call: the card shows the question, each option with **Gains** and **Costs**, and a button per option, the recommended one first. The same confirmation card serves the scope and keep-default questions. The model is told to offer the same options whenever the same situation comes up; nothing enforces that.
 
+## A reason for every change
+
+The experts' review of v0.7 found that changes made without need cost accuracy: defaults already gave good tolerances. Every change in `propose_settings` therefore carries four fields, and a proposal without them is refused (proposal schema version 2):
+
+- `why`: one sentence for the user, in their language.
+- `basis`: `feature`, `slicer_warning`, `user_request`, `knowledge` or `dependency`.
+- `reference`: the feature id, the warning, the user's words, the knowledge entry id, or for a dependency the key of another setting the same proposal changes.
+- `impact`: `small`, `medium` or `large`, the effect the assistant expects.
+
+A change that cites a feature is refused unless `get_model_features` has reported that id for the object, so a reason cannot rest on a feature the model never read. Citations of warnings, knowledge entries and the user's words are not checked. The prompt tells the model to change only what one of these calls for.
+
+Each preview adds a **Settings changed in the preview** card to the transcript with, per setting, the old and new value, the reason, the expected effect and the slicer's own description of the setting, in the application's language. The impact is the model's expectation, not a measurement.
+
 ## Protected settings
 
 Two rules from Snapmaker's print experts limit what the assistant may change. Both are enforced in the application, not only stated in the prompt.

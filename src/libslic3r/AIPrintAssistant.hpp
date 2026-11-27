@@ -1,5 +1,6 @@
 #pragma once
 
+#include <map>
 #include <string>
 #include <vector>
 
@@ -41,13 +42,26 @@ struct Context
     DynamicPrintConfig   overrides;
 };
 
+// Why one setting changes. Every proposed change carries one, so nothing is
+// changed without a stated ground, and the panel shows it beside the old and
+// new value.
+struct ChangeNote
+{
+    std::string why;       // one sentence for the user
+    std::string basis;     // one of change_bases()
+    std::string reference; // the feature id, the warning, the user's words, the knowledge entry id or the setting key
+    std::string impact;    // small, medium or large: how far the print is expected to change
+};
+const std::vector<std::string>& change_bases();
+
 struct Proposal
 {
-    std::string        context_id;
-    std::string        object_id;
-    std::string        outcome;
-    std::string        explanation;
-    DynamicPrintConfig changes;
+    std::string                       context_id;
+    std::string                       object_id;
+    std::string                       outcome;
+    std::string                       explanation;
+    DynamicPrintConfig                changes;
+    std::map<std::string, ChangeNote> notes; // by setting key
 };
 
 struct Transaction

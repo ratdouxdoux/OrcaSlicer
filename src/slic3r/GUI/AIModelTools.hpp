@@ -27,6 +27,8 @@ AIPrintAssistant::GeneratedModels& ai_generated_models();
 // The generated part of object_id. Throws unless exactly one of its parts still matches its code.
 const ModelVolume& ai_generated_part(Plater& plater, const std::string& object_id);
 nlohmann::json     ai_model_source(Plater& plater, const nlohmann::json& arguments);
+// Whether get_model_features has reported this feature for the object in this session.
+bool ai_reported_feature(const std::string& object_id, const std::string& feature_id);
 // get_model_features: detects an active-plate object's features before slicing.
 // A report already cached for the object answers at once. Otherwise detection
 // runs on a worker thread over a copy of the model, so the window stays
