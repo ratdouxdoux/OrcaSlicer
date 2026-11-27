@@ -1,4 +1,5 @@
 #include "AIModelTools.hpp"
+#include "libslic3r/AIPrintAssistant.hpp"
 #include "GUI_App.hpp"
 #include "GUI_ObjectList.hpp"
 #include "FilamentGroupDialog.hpp"
@@ -285,6 +286,39 @@ json pre_slice_checks(Plater& plater, PartPlate& plate, const json& objects)
 }
 } // namespace
 
+// What the user changed from the presets they started from, and each filament's
+// temperatures against its recommended range. User preset names stay local:
+// only the name of the system preset underneath is given.
+static json settings_review()
+{
+    auto& bundle = *wxGetApp().preset_bundle;
+    json  review = {{"process", nullptr},
+                    {"filaments", json::array()},
+                    {"note", "Settings that differ from the preset underneath; far marks a number at least double or at most half "
+                             "the preset's. A difference is not a mistake by itself."}};
+    if (const auto* parent = bundle.prints.get_selected_preset_parent()) {
+        review["process"]             = AI::changed_from_preset(bundle.prints.get_edited_preset().config, parent->config, AI::Scope::Process);
+        review["process"]["based_on"] = parent->name;
+    }
+    for (size_t i = 0; i < bundle.filament_presets.size(); ++i) {
+        const auto&   name   = bundle.filament_presets[i];
+        const Preset* preset = name == bundle.filaments.get_selected_preset_name() ? &bundle.filaments.get_edited_preset() :
+                                                                                    bundle.filaments.find_preset(name);
+        if (!preset)
+            continue;
+        json        item  = {{"filament", i + 1}, {"temperature", AI::filament_temperature_check(preset->config)}};
+        const auto* types = preset->config.option<ConfigOptionStrings>("filament_type");
+        if (types && !types->values.empty())
+            item["type"] = types->values.front();
+        if (const auto* parent = bundle.filaments.get_preset_parent(*preset)) {
+            item["based_on"] = parent->name;
+            item.update(AI::changed_from_preset(preset->config, parent->config, AI::Scope::Filament, 8));
+        }
+        review["filaments"].push_back(std::move(item));
+    }
+    return review;
+}
+
 json ai_plate_context(Plater& plater)
 {
     const auto model  = printer_model();
@@ -334,8 +368,10 @@ json ai_plate_context(Plater& plater)
                                          {"instances", std::move(instances)},
                                          {"issues", std::move(issues)}});
     }
-    if (plater.printer_technology() == ptFFF)
+    if (plater.printer_technology() == ptFFF) {
         result["pre_slice_checks"] = pre_slice_checks(plater, *plate, result["objects"]);
+        result["settings_review"]  = settings_review();
+    }
     return result;
 }
 

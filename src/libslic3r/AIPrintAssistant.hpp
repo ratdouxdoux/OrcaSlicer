@@ -120,5 +120,14 @@ DynamicPrintConfig prepare_modifier_settings(const DynamicPrintConfig& object_se
                                              const DynamicPrintConfig& current,
                                              const nlohmann::json&     settings);
 
+// The settings of one scope that differ from the preset they started from,
+// for a second look when a print went wrong: the failures the experts traced
+// to one mis-set value were of this kind. `far` marks a number at least twice
+// or at most half the preset's; those come first, and at most `limit` are listed.
+nlohmann::json changed_from_preset(const DynamicPrintConfig& current, const DynamicPrintConfig& preset, Scope scope, size_t limit = 20);
+// A filament's nozzle temperatures against the range its preset recommends;
+// null when the preset gives no range.
+nlohmann::json filament_temperature_check(const DynamicPrintConfig& filament);
+
 } // namespace AIPrintAssistant
 } // namespace Slic3r

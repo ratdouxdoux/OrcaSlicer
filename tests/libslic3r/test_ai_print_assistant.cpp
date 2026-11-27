@@ -136,6 +136,50 @@ TEST_CASE("Assistant never edits printer settings", "[AIPrintAssistant][fast]")
     }
 }
 
+TEST_CASE("Assistant lists what the user changed from the preset", "[AIPrintAssistant][fast]")
+{
+    // The customer cases the experts sent: a travel speed far below the preset, a nozzle too cold for the filament.
+    ConfigSubstitutionContext substitutions(ForwardCompatibilitySubstitutionRule::Disable);
+    auto                      preset = DynamicPrintConfig::full_print_config();
+    preset.set_deserialize("travel_speed", "500", substitutions);
+    preset.set_deserialize("wall_loops", "2", substitutions);
+    auto current = preset;
+    current.set_deserialize("travel_speed", "150", substitutions);
+    current.set_deserialize("wall_loops", "3", substitutions);
+    current.set_deserialize("nozzle_temperature", "230", substitutions); // a filament setting: not listed under process
+    const auto review = AI::changed_from_preset(current, preset, AI::Scope::Process);
+    CHECK(review["scope"] == "process");
+    REQUIRE(review["changed"].size() == 2);
+    // The far value comes first.
+    CHECK(review["changed"][0]["key"] == "travel_speed");
+    CHECK(review["changed"][0]["far"] == true);
+    CHECK(review["changed"][1]["key"] == "wall_loops");
+    CHECK_FALSE(review["changed"][1].contains("far"));
+    CHECK(review["omitted"] == 0);
+    const auto limited = AI::changed_from_preset(current, preset, AI::Scope::Process, 1);
+    CHECK(limited["changed"].size() == 1);
+    CHECK(limited["omitted"] == 1);
+    CHECK(AI::changed_from_preset(preset, preset, AI::Scope::Process)["changed"].empty());
+    const auto filament = AI::changed_from_preset(current, preset, AI::Scope::Filament);
+    REQUIRE(filament["changed"].size() == 1);
+    CHECK(filament["changed"][0]["key"] == "nozzle_temperature");
+
+    auto petg = preset;
+    petg.set_deserialize("nozzle_temperature_range_low", "240", substitutions);
+    petg.set_deserialize("nozzle_temperature_range_high", "270", substitutions);
+    petg.set_deserialize("nozzle_temperature", "230", substitutions);
+    petg.set_deserialize("nozzle_temperature_initial_layer", "235", substitutions);
+    auto check = AI::filament_temperature_check(petg);
+    CHECK(check["outside_range"] == true);
+    CHECK(check["recommended_range"] == json({240, 270}));
+    CHECK(check["nozzle_temperature"] == 230);
+    petg.set_deserialize("nozzle_temperature", "250", substitutions);
+    petg.set_deserialize("nozzle_temperature_initial_layer", "250", substitutions);
+    CHECK(AI::filament_temperature_check(petg)["outside_range"] == false);
+    petg.set_deserialize("nozzle_temperature_range_low", "0", substitutions);
+    CHECK(AI::filament_temperature_check(petg).is_null());
+}
+
 TEST_CASE("Assistant puts decisions to the user as options", "[AIPrintAssistant][fast]")
 {
     const json arguments = {{"question", "Supports would touch the curved face.\nHow should it print?"},

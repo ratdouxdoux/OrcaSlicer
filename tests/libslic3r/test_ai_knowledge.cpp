@@ -158,6 +158,10 @@ TEST_CASE("Assistant shipped knowledge base has the expert cases and the keep-de
     // The rules from the experts' review of v0.7.
     CHECK(found("when to turn supports on bridge longer than 10 mm", "u1x-support-and-brim-rules"));
     CHECK(found("brim on a hinge print in place", "u1x-support-and-brim-rules"));
+    // The customer problem cases from the same review.
+    CHECK(found("first layer stringing travel speed", "u1x-customer-low-travel-speed-first-layer-stringing"));
+    CHECK(found("petg lines not bonding temperature too low", "u1x-customer-petg-too-cold-poor-bonding"));
+    CHECK(found("which filament can support petg pla silk", "u1x-customer-pla-silk-support-for-petg"));
     // The entry that explains the keep-default list names exactly the settings the application protects.
     const auto            listed = knowledge.search({{"query", "keep default process settings not changed lightly"}, {"limit", 10}}, "u1");
     std::set<std::string> keys;

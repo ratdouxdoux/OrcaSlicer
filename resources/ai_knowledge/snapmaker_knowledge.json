@@ -40989,6 +40989,154 @@
    ]
   },
   {
+   "id" : "u1x-customer-low-travel-speed-first-layer-stringing",
+   "title" : "U1 customer case: a travel speed set far too low strings the first layer",
+   "category" : "troubleshooting",
+   "machines" : [
+    "u1"
+   ],
+   "tags" : [
+    "stringing",
+    "first layer",
+    "travel speed",
+    "customer case",
+    "wrong setting",
+    "expert case"
+   ],
+   "summary" : "A customer's project had the travel speed lowered to 150 mm/s, where the U1 profiles use 500 mm/s. The first layer strung badly. Snapmaker's print experts put the travel speed back to 500 mm/s and printed with Snapmaker PLA SnapSpeed, and the reprint was clean. When a print strings, check whether the travel speed was changed from the profile before tuning anything else.",
+   "symptoms" : [
+    "Heavy stringing on the first layer",
+    "Strings between parts across the bed"
+   ],
+   "causes" : [
+    "Travel speed set far below the profile's value"
+   ],
+   "settings" : [
+    {
+     "key" : "travel_speed",
+     "advice" : "Put back to the profile's value, 500 mm/s on the U1. The failed print used 150 mm/s."
+    }
+   ],
+   "facts" : [
+    "Cause recorded by the experts: travel speed 150, set too low",
+    "Fix recorded by the experts: filament Snapmaker PLA SnapSpeed, travel speed restored to the default 500",
+    "The plate inventory's settings_review lists a value this far from its preset first, marked far"
+   ],
+   "sources" : [
+    {
+     "title" : "Snapmaker expert review of the V0.7 assistant, customer problem cases",
+     "url" : "https://wiki.snapmaker.com/en/snapmaker_u1"
+    }
+   ]
+  },
+  {
+   "id" : "u1x-customer-petg-too-cold-poor-bonding",
+   "title" : "U1 customer case: a third-party PETG printed too cold, with lines that do not bond",
+   "category" : "troubleshooting",
+   "machines" : [
+    "u1"
+   ],
+   "tags" : [
+    "petg",
+    "temperature",
+    "too cold",
+    "layer bonding",
+    "adhesion between lines",
+    "third-party filament",
+    "arachne",
+    "minimum wall width",
+    "customer case",
+    "expert case"
+   ],
+   "summary" : "A customer printed a third-party PETG at 230 °C, and the first three layers were not slowed down. The printed lines did not bond to each other. Snapmaker's print experts switched to Snapmaker PETG HF, whose preset prints at 245 °C, and set the Arachne limits so thin sections print: minimum wall width 50%, minimum feature size 15% and first-layer minimum wall width 40%. The reprint bonded.",
+   "symptoms" : [
+    "Printed lines or walls do not bond to each other",
+    "Thin walls come out as loose strands",
+    "PETG looks under-melted"
+   ],
+   "causes" : [
+    "Nozzle temperature below what the filament needs",
+    "A third-party filament printed with settings that do not suit it",
+    "First layers not slowed down"
+   ],
+   "settings" : [
+    {
+     "key" : "nozzle_temperature",
+     "advice" : "Print within the filament's recommended range. The corrected project prints at 245 °C where the failed one printed at 230 °C."
+    },
+    {
+     "key" : "min_bead_width",
+     "advice" : "The experts set the Arachne minimum wall width to 50%."
+    },
+    {
+     "key" : "min_feature_size",
+     "advice" : "The experts set the minimum feature size to 15%."
+    },
+    {
+     "key" : "initial_layer_min_bead_width",
+     "advice" : "The experts set the first-layer minimum wall width to 40%."
+    }
+   ],
+   "facts" : [
+    "Cause recorded by the experts: a third-party filament and a printing temperature that was too low; the first three layers were not slowed",
+    "Fix recorded by the experts: Snapmaker PETG HF; Arachne minimum wall width 50%, minimum feature size 15%, first-layer minimum wall width 40%",
+    "In the corrected project the part cooling fan stays off for the first 3 layers, where the failed project turned it on after 1",
+    "The plate inventory's settings_review reports a nozzle temperature outside the filament's recommended range"
+   ],
+   "sources" : [
+    {
+     "title" : "Snapmaker expert review of the V0.7 assistant, customer problem cases",
+     "url" : "https://wiki.snapmaker.com/en/snapmaker_u1"
+    }
+   ]
+  },
+  {
+   "id" : "u1x-customer-pla-silk-support-for-petg",
+   "title" : "U1 customer case: PLA Silk used as the support filament for PETG",
+   "category" : "troubleshooting",
+   "machines" : [
+    "u1"
+   ],
+   "tags" : [
+    "support material",
+    "support filament",
+    "support interface",
+    "petg",
+    "pla silk",
+    "mixed material support",
+    "customer case",
+    "expert case"
+   ],
+   "summary" : "A customer supported a PETG model with PLA Silk, against the wiki's guidance on support filaments, and the print went wrong at the supports. Snapmaker's print experts printed it again with Snapmaker PLA SnapSpeed as the support filament for the PETG model, which worked. Before using one filament to support another, check that the pair is one the wiki recommends.",
+   "symptoms" : [
+    "Supports fail, fuse or leave a poor surface when a different filament is used for them",
+    "User asks which filament can support PETG"
+   ],
+   "causes" : [
+    "A support filament that does not suit the model's filament"
+   ],
+   "settings" : [
+    {
+     "key" : "support_filament",
+     "advice" : "For a PETG model the experts used Snapmaker PLA SnapSpeed. PLA Silk is not suitable."
+    },
+    {
+     "key" : "support_interface_filament",
+     "advice" : "The same applies to the interface layers: Snapmaker PLA SnapSpeed for PETG, not PLA Silk."
+    }
+   ],
+   "facts" : [
+    "Cause recorded by the experts: PLA Silk wrongly used to support PETG, without following the wiki's guidance on support filaments",
+    "Fix recorded by the experts: Snapmaker PLA SnapSpeed supports the PETG model"
+   ],
+   "sources" : [
+    {
+     "title" : "Snapmaker expert review of the V0.7 assistant, customer problem cases",
+     "url" : "https://wiki.snapmaker.com/en/snapmaker_u1"
+    }
+   ]
+  },
+  {
    "id" : "u1x-fit-clearance-hole-compensation",
    "title" : "U1 expert case: fit clearance test, X-Y hole compensation and Arachne for top text",
    "category" : "setting",

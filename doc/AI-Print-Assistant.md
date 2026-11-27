@@ -21,7 +21,7 @@ There is no automatic print submission. Slice normally after changes to inspect 
 
 ## Tools and context
 
-The model can call fourteen local tools:
+The model can call fifteen local tools:
 
 | Tool | Behavior |
 | --- | --- |
@@ -61,6 +61,15 @@ The Snapmaker AI Gateway is one OpenAI-compatible endpoint, `http://ai-gateway.s
 - **Network:** the host resolves only inside the company network. On the VPN, switch to the office network or set the DNS server to `172.17.100.43`. A failed connection says so in the chat.
 - **Transport:** the gateway is published over plain HTTP, so the key and the conversation are not encrypted on the company network.
 - **Dialect:** the gateway relays to DeepSeek and BigModel, whose thinking parameters differ, so requests follow the model name: `deepseek*` models get DeepSeek's `thinking`, `glm*` models get BigModel's `thinking` with preserved reasoning and streamed tool arguments, and any other model gets a plain chat-completions request. Reasoning returned as `reasoning_content` is sent back on later rounds, as for the direct providers.
+
+## Settings the user changed
+
+Three customer projects in the experts' review failed because of one mis-set value: a travel speed of 150 mm/s where the profile has 500, a PETG printed below its temperature range, and a support filament that does not suit the model's. Every turn's plate inventory therefore carries `settings_review`:
+
+- `process` and each entry of `filaments` list the settings that differ from the system preset underneath, with the value, the preset's value and `far` when a number is at least double or at most half the preset's. Far values come first; the process list holds at most 20 and each filament's 8, with the rest counted in `omitted`.
+- each filament entry has its type and `temperature`: the nozzle temperatures, the preset's recommended range and `outside_range`.
+
+Only the name of the system preset is given; user preset names stay local. The prompt tells the model to look there first when a print failed, and not to treat a difference as a mistake by itself. Support-filament pairings are not checked by the application: the model is pointed at the knowledge base, which has the three cases as `u1x-customer-*` entries.
 
 ## Replies and decisions
 

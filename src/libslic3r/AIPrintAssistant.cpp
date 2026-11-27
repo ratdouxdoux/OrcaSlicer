@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <memory>
+#include <optional>
 #include <set>
 #include <stdexcept>
 
@@ -572,6 +574,68 @@ Proposal parse_proposal(const std::string& text)
             throw std::runtime_error("The change to " + key + " names " + note.reference +
                                      " as its reason, which this proposal does not change.");
     return proposal;
+}
+
+namespace {
+// A number, the first of a list, or the number of a percent string.
+std::optional<double> leading_number(const json& value)
+{
+    if (value.is_number())
+        return value.get<double>();
+    if (value.is_array() && !value.empty())
+        return leading_number(value.front());
+    if (value.is_string()) {
+        const auto text = value.get<std::string>();
+        char*      end  = nullptr;
+        const auto number = std::strtod(text.c_str(), &end);
+        if (end != text.c_str() && std::string(end) == "%")
+            return number;
+    }
+    return std::nullopt;
+}
+} // namespace
+
+json changed_from_preset(const DynamicPrintConfig& current, const DynamicPrintConfig& preset, Scope scope, size_t limit)
+{
+    json distant = json::array(), slight = json::array();
+    for (const auto& key : current.diff(preset)) {
+        const auto* def = print_config_def.get(key);
+        // Custom G-code and notes are long and say nothing by their difference.
+        if (!def || def->is_code || !setting_in_scope(key, scope) || !current.has(key) || !preset.has(key))
+            continue;
+        json       entry = {{"key", key}, {"value", setting_value(current, key)}, {"preset_value", setting_value(preset, key)}};
+        const auto now = leading_number(entry["value"]), before = leading_number(entry["preset_value"]);
+        const bool is_far = now && before && *now > 0. && *before > 0. && (*now >= 2. * *before || *now <= 0.5 * *before);
+        if (is_far)
+            entry["far"] = true;
+        (is_far ? distant : slight).push_back(std::move(entry));
+    }
+    const size_t total = distant.size() + slight.size();
+    json         list  = std::move(distant);
+    for (auto& entry : slight)
+        list.push_back(std::move(entry));
+    if (list.size() > limit)
+        list.erase(list.begin() + limit, list.end());
+    return {{"scope", scope_name(scope)}, {"changed", std::move(list)}, {"omitted", total - std::min(total, limit)}};
+}
+
+json filament_temperature_check(const DynamicPrintConfig& filament)
+{
+    auto first = [&](const char* key) -> std::optional<int> {
+        const auto* option = filament.option<ConfigOptionInts>(key);
+        return option && !option->values.empty() ? std::optional<int>(option->values.front()) : std::nullopt;
+    };
+    const auto low = first("nozzle_temperature_range_low"), high = first("nozzle_temperature_range_high");
+    const auto temperature = first("nozzle_temperature"), first_layer = first("nozzle_temperature_initial_layer");
+    if (!low || !high || !temperature || *low <= 0 || *high <= *low)
+        return nullptr;
+    auto outside = [&](const std::optional<int>& value) { return value && (*value < *low || *value > *high); };
+    json result  = {{"nozzle_temperature", *temperature},
+                    {"recommended_range", {*low, *high}},
+                    {"outside_range", outside(temperature) || outside(first_layer)}};
+    if (first_layer)
+        result["first_layer_nozzle_temperature"] = *first_layer;
+    return result;
 }
 
 t_config_option_keys keep_default_changes(const Context& current, const Proposal& proposal)
