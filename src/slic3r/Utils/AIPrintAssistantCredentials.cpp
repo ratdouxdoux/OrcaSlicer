@@ -35,7 +35,7 @@ wxString credential_service(Provider provider, const std::string& profile)
 #endif
 } // namespace
 
-std::string load_api_key(Provider provider, const std::string& profile)
+std::optional<std::string> find_api_key(Provider provider, const std::string& profile)
 {
 #if wxUSE_SECRETSTORE
     wxLogNull     quiet;
@@ -45,6 +45,13 @@ std::string load_api_key(Provider provider, const std::string& profile)
     if (store.IsOk() && store.Load(credential_service(provider, profile), username, secret))
         return secret.GetSize() ? std::string(static_cast<const char*>(secret.GetData()), secret.GetSize()) : std::string();
 #endif
+    return std::nullopt;
+}
+
+std::string load_api_key(Provider provider, const std::string& profile)
+{
+    if (auto key = find_api_key(provider, profile))
+        return *key;
     throw std::runtime_error("The saved assistant API key could not be loaded. Unlock the operating system credential store or enter the "
                              "key again in Settings.");
 }

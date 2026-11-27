@@ -449,20 +449,36 @@ void AIPrintAssistantPanel::update_theme()
 AIPrintAssistantPanel::AIPrintAssistantPanel(wxWindow* parent, Plater* plater, std::function<void()> close)
     : wxPanel(parent), m_plater(plater), m_timer(this)
 {
-    auto& config = *wxGetApp().app_config;
+    auto&      config   = *wxGetApp().app_config;
+    const auto recorded = config.get("ai_print_assistant", "provider");
     for (const auto provider : AI::PROVIDERS)
-        if (config.get("ai_print_assistant", "provider") == AI::provider_id(provider))
+        if (recorded == AI::provider_id(provider))
             m_provider = provider;
-    m_model = config.get("ai_print_assistant", std::string("model_") + AI::provider_id(m_provider));
+    // The settings file is shared by every running copy of the slicer, and each
+    // writes its whole copy back, so another copy can drop what was saved here.
+    // The keys are in the OS store and survive that: look there before deciding
+    // that nothing was set up.
+    if (recorded.empty())
+        for (const auto provider : AI::PROVIDERS)
+            if (!AI::find_api_key(provider, data_dir()).value_or("").empty()) {
+                m_provider = provider;
+                break;
+            }
+    const std::string id = AI::provider_id(m_provider);
+    m_model              = config.get("ai_print_assistant", "model_" + id);
     if (m_model.empty())
         m_model = AI::provider_info(m_provider).default_model;
     std::string credential_error;
-    if (config.get("ai_print_assistant", std::string("key_saved_") + AI::provider_id(m_provider)) == "1") {
+    if (config.get("ai_print_assistant", "key_saved_" + id) == "1") {
         try {
             m_key = AI::load_api_key(m_provider, data_dir());
         } catch (const std::exception& error) {
             credential_error = error.what();
         }
+    } else if (auto key = AI::find_api_key(m_provider, data_dir()); key && !key->empty()) {
+        m_key = std::move(*key);
+        config.set("ai_print_assistant", "provider", id);
+        config.set("ai_print_assistant", "key_saved_" + id, std::string("1"));
     }
     SetFont(Label::Body_14);
     SetMinSize(FromDIP(wxSize(400, -1)));
@@ -1019,6 +1035,10 @@ void AIPrintAssistantPanel::settings()
             }
             const auto api_key = to_utf8(key->GetValue().Strip(wxString::both));
             AI::save_api_key(selected, data_dir(), api_key);
+            // A store that takes a key it cannot give back would lose it at the next start.
+            if (AI::find_api_key(selected, data_dir()).value_or("") != api_key)
+                throw std::runtime_error("The API key was saved but could not be read back from the operating system credential "
+                                         "store. Unlock or enable the store and save again.");
             auto&             config = *wxGetApp().app_config;
             const std::string id     = AI::provider_id(selected);
             config.set("ai_print_assistant", "provider", id);
@@ -1052,7 +1072,9 @@ void AIPrintAssistantPanel::settings()
                 } catch (const std::exception& error) {
                     wxMessageBox(from_utf8(error.what()), _L("Assistant settings"), wxOK | wxICON_ERROR, &dialog);
                 }
-            }
+            } else
+                // The settings file may have lost its note that a key was saved.
+                saved_key = AI::find_api_key(displayed_provider, data_dir()).value_or("");
             const auto saved_model     = config.get("ai_print_assistant", "model_" + id);
             drafts[displayed_provider] = {from_utf8(saved_key), from_utf8(saved_model.empty() ? info.default_model : saved_model)};
         }
