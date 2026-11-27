@@ -218,9 +218,16 @@ json model_tool_catalog()
         "Add a modifier volume around a feature from get_model_features and give it settings that apply only inside it. shape=mesh "
         "follows the feature band by band: a slab along a slope or curve, one prism for a straight wall. shape=box fills the "
         "feature's bounding box, including any other geometry inside it. margin_mm (default 1) grows either shape in every "
-        "direction. Layer height and other object-wide settings cannot vary inside a modifier.",
-        {{"feature_id", str()}, {"shape", enumeration({"box", "mesh"})}, {"margin_mm", number(0, 20)}, {"settings", settings}, {"name", str()}},
-        {"feature_id", "shape", "settings"});
+        "direction. Layer height and other object-wide settings cannot vary inside a modifier. type=support_blocker makes the "
+        "volume keep supports out instead and takes no settings: use it with shape=mesh and the default margin on a cavity, so "
+        "the roof over the void is covered too.",
+        {{"feature_id", str()},
+         {"shape", enumeration({"box", "mesh"})},
+         {"type", enumeration({"modifier", "support_blocker"})},
+         {"margin_mm", number(0, 20)},
+         {"settings", settings},
+         {"name", str()}},
+        {"feature_id", "shape"});
     add("set_modifier_settings", "Change the settings of the modifier volume_id. null removes a key.", {{"settings", settings}},
         {"settings"});
     add("split_parts", "Split a disconnected volume into parts, preserving its transform.", json::object());
@@ -833,6 +840,10 @@ PreparedModelEdit prepare_model_edit(const Model&                    original,
         if (!object_settings)
             throw std::runtime_error("This operation requires the native application adapter.");
         ModelVolume* volume = nullptr;
+        // A support blocker is placed like a modifier but carries no settings.
+        const bool blocker = action == "add_feature_modifier" && p.value("type", "modifier") == "support_blocker";
+        if (blocker ? p.contains("settings") && !p.at("settings").empty() : !p.contains("settings"))
+            throw std::runtime_error(blocker ? "A support blocker takes no settings." : "A modifier needs settings.");
         if (action == "add_feature_modifier") {
             if (!features || features->object_id != operation.object_id)
                 throw std::runtime_error("Read get_model_features for this object first.");
@@ -851,21 +862,24 @@ PreparedModelEdit prepare_model_edit(const Model&                    original,
             TriangleMesh mesh(feature_modifier_mesh(*feature, p.at("shape") == "mesh", p.value("margin_mm", 1.)));
             const Vec3d  center = mesh.bounding_box().center();
             mesh.translate(-center.cast<float>());
-            volume       = object.add_volume(std::move(mesh), ModelVolumeType::PARAMETER_MODIFIER, false);
+            volume = object.add_volume(std::move(mesh), blocker ? ModelVolumeType::SUPPORT_BLOCKER : ModelVolumeType::PARAMETER_MODIFIER, false);
             volume->name = p.value("name", feature->id);
             volume->set_transformation((*inst)->get_matrix().inverse() * Transform3d(Eigen::Translation3d(center)));
             edit.result["volume_id"] = id(volume->id());
+            edit.result["type"]      = blocker ? "support_blocker" : "modifier";
             edit.result["size_mm"]   = vec(volume->mesh().transformed_bounding_box((*inst)->get_matrix() * volume->get_matrix()).size());
         } else {
             volume = &find_volume(object, operation.volume_id);
             if (volume->type() != ModelVolumeType::PARAMETER_MODIFIER)
                 throw std::runtime_error("Choose a modifier volume.");
         }
-        volume->config.assign_config(prepare_modifier_settings(*object_settings, volume->config.get(), p.at("settings")));
-        json applied = json::object();
-        for (const auto& key : volume->config.keys())
-            applied[key] = setting_value(volume->config.get(), key);
-        edit.result["settings"] = applied;
+        if (!blocker) {
+            volume->config.assign_config(prepare_modifier_settings(*object_settings, volume->config.get(), p.at("settings")));
+            json applied = json::object();
+            for (const auto& key : volume->config.keys())
+                applied[key] = setting_value(volume->config.get(), key);
+            edit.result["settings"] = applied;
+        }
         object.sort_volumes(true);
         object.invalidate_bounding_box();
     } else if (action == "split_parts") {

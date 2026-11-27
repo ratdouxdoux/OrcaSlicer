@@ -1359,6 +1359,101 @@ FeatureReport detect_model_features(const ModelObject& object, size_t instance, 
     return report;
 }
 
+namespace {
+// The print experts' rules from the v0.7 test review, applied to the measures
+// here so the same model gets the same answer on every run, whatever it is called.
+constexpr double SUPPORT_BRIDGE_SPAN_MM = 10.; // a longer bridge gets support
+constexpr double BRIDGED_PERCENT        = 90.; // an overhang bridged this far is judged as a bridge
+constexpr double BRIM_HEIGHT_TO_BASE    = 5.;  // a part this many times taller than its narrowest base gets a brim
+constexpr double SEPARATE_PARTS_MM      = 1.;  // a brim would join first-layer islands closer than this
+constexpr size_t MAX_ADVICE_ITEMS       = 8;
+
+json feature_advice(const FeatureReport& report)
+{
+    const auto&                      p = report.params;
+    std::vector<const ModelFeature*> cavities;
+    const ModelFeature*              bed = nullptr;
+    for (const auto& feature : report.features) {
+        if (feature.kind == "cavity")
+            cavities.push_back(&feature);
+        else if (feature.kind == "bed_contact")
+            bed = &feature;
+    }
+    // Supports that start inside a closed void cannot be taken out, so what
+    // lies in one is no reason to turn supports on.
+    auto enclosed = [&](const ModelFeature& feature) {
+        const double dz = 2. * p.layer_height, dxy = p.line_width;
+        return std::any_of(cavities.begin(), cavities.end(), [&](const ModelFeature* cavity) {
+            const auto &a = feature.box, &b = cavity->box;
+            return a.min.z() >= b.min.z() - dz && a.max.z() <= b.max.z() + dz && a.min.x() >= b.min.x() - dxy &&
+                   a.max.x() <= b.max.x() + dxy && a.min.y() >= b.min.y() - dxy && a.max.y() <= b.max.y() + dxy;
+        });
+    };
+
+    json   because = json::array(), inside = json::array();
+    size_t more    = 0;
+    auto   reason  = [&](const ModelFeature& feature, json item) {
+        item["feature"] = feature.id;
+        auto& list      = enclosed(feature) ? inside : because;
+        if (list.size() < MAX_ADVICE_ITEMS)
+            list.push_back(std::move(item));
+        else if (&list == &because)
+            ++more;
+    };
+    const double steepest_unsupported = 90. - p.support_angle;
+    for (const auto& feature : report.features) {
+        const auto& m = feature.measures;
+        if (feature.kind == "overhang" && m.value("needs_support", false) && m.value("bridged_percent", 0.) < BRIDGED_PERCENT)
+            reason(feature, {{"reason", "overhang_steeper_than_deg"}, {"value", m.at("angle_from_vertical_deg").at(1)}, {"limit", steepest_unsupported}});
+        else if (feature.kind == "bridge" && m.value("span_mm", 0.) > SUPPORT_BRIDGE_SPAN_MM)
+            reason(feature, {{"reason", "bridge_longer_than_mm"}, {"value", m.at("span_mm")}, {"limit", SUPPORT_BRIDGE_SPAN_MM}});
+        else if (feature.kind == "floating")
+            reason(feature, {{"reason", "starts_in_mid_air"}});
+    }
+    json supports = {{"needed", !because.empty()}, {"because", std::move(because)}};
+    if (more > 0)
+        supports["more_reasons"] = more;
+    if (!inside.empty())
+        supports["not_counted_inside_cavities"] = std::move(inside);
+    if (supports["needed"] == true && !cavities.empty()) {
+        // Largest first, as the features are ordered.
+        supports["block_inside"] = json::array();
+        for (size_t i = 0; i < std::min(cavities.size(), MAX_ADVICE_ITEMS); ++i)
+            supports["block_inside"].push_back(cavities[i]->id);
+        if (cavities.size() > MAX_ADVICE_ITEMS)
+            supports["more_cavities"] = cavities.size() - MAX_ADVICE_ITEMS;
+    }
+
+    json brim = {{"decision", "leave"}, {"because", json::array()}};
+    if (bed != nullptr) {
+        // A brim around parts that must stay apart joins them at the first layer.
+        if (bed->footprint.size() > 1 &&
+            offset_ex(bed->footprint, float(scale_(SEPARATE_PARTS_MM / 2.))).size() < bed->footprint.size())
+            brim["because"].push_back({{"reason", "first_layer_islands_closer_than_mm"}, {"limit", SEPARATE_PARTS_MM}});
+        for (const auto& feature : report.features)
+            if (feature.kind == "narrow_gap" && feature.box.min.z() <= bed->box.max.z() + EPSILON &&
+                brim["because"].size() < MAX_ADVICE_ITEMS)
+                brim["because"].push_back({{"reason", "narrow_gap_at_first_layer"}, {"feature", feature.id}});
+        if (!brim["because"].empty())
+            brim["decision"] = "avoid";
+        const double ratio = bed->measures.value("height_to_base", 0.);
+        if (ratio >= BRIM_HEIGHT_TO_BASE) {
+            brim["because"].push_back({{"reason", "height_to_narrowest_base"}, {"value", ratio}, {"limit", BRIM_HEIGHT_TO_BASE}});
+            if (brim["decision"] == "leave")
+                brim["decision"] = "add";
+        }
+    }
+    return {{"supports", std::move(supports)},
+            {"brim", std::move(brim)},
+            {"rules",
+             "Fixed rules on the measures above, the same on every run. supports.needed: an overhang steeper than limit degrees from "
+             "vertical that is not a bridge, a bridge longer than 10 mm, or an area that starts in mid-air; what lies inside an "
+             "enclosed cavity is not counted, because supports there cannot be removed. block_inside: cavities to keep supports "
+             "out of when supports are on. brim.decision: add = tall for its narrowest base; avoid = a brim would join parts that "
+             "must stay separate; leave = keep the brim settings as they are."}};
+}
+} // namespace
+
 json feature_report_json(const FeatureReport& report, const std::vector<std::string>& kinds, size_t limit)
 {
     for (const auto& kind : kinds)
@@ -1395,6 +1490,8 @@ json feature_report_json(const FeatureReport& report, const std::vector<std::str
             {"counts", counts},
             {"features", features},
             {"omitted", omitted},
+            // From every feature, whichever kinds were asked for and however many are listed.
+            {"advice", feature_advice(report)},
             {"definitions", defined},
             {"coordinates", "World millimetres, like get_model_context."}};
 }

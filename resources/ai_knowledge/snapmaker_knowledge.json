@@ -41487,6 +41487,73 @@
    ]
   },
   {
+   "id" : "u1x-support-and-brim-rules",
+   "title" : "U1 rules from the experts' review: when to turn supports on, where to keep them out, and when not to add a brim",
+   "category" : "setting",
+   "machines" : [
+    "u1"
+   ],
+   "tags" : [
+    "support",
+    "supports",
+    "enable support",
+    "overhang",
+    "bridge",
+    "bridging",
+    "max bridge length",
+    "cavity",
+    "hollow",
+    "support blocker",
+    "brim",
+    "hinge",
+    "print in place",
+    "wall order",
+    "expert case"
+   ],
+   "summary" : "Rules from Snapmaker's print experts after reviewing the V0.7 assistant. Supports are turned on when an overhang is steeper than the profile's support threshold allows (60 degrees from vertical at the 0.2 mm profiles), when a bridge is longer than 10 mm, or when part of the model starts in mid-air. Supports are kept out of enclosed cavities, where they cannot be removed. A brim is not added to print-in-place parts such as hinges, and the wall printing order stays at its default. The decision comes from the model's measured geometry, never from its file name, so the same model gets the same answer every time.",
+   "symptoms" : [
+    "Supports are turned on in one run of a model and only asked about in the next",
+    "A model that needs supports is sliced without them",
+    "Supports are printed inside a hollow part and cannot be removed",
+    "A brim is hard to remove from a hinge or another print-in-place part"
+   ],
+   "settings" : [
+    {
+     "key" : "enable_support",
+     "advice" : "Turn on when the feature report's advice says supports are needed: an overhang past the support threshold, a bridge longer than 10 mm or an area that starts in mid-air. Leave off otherwise."
+    },
+    {
+     "key" : "max_bridge_length",
+     "advice" : "Set to 10 when turning supports on, so bridges up to 10 mm are bridged and longer ones are supported. The U1 default, 0, supports every bridge."
+    },
+    {
+     "key" : "support_threshold_angle",
+     "advice" : "Keep the profile's value. It is 30 degrees at the 0.2 mm profiles, which supports overhangs steeper than 60 degrees from vertical; the U1 profiles go from 15 degrees at 0.08 mm layers to 40 degrees at 0.28 mm and thicker."
+    },
+    {
+     "key" : "brim_type",
+     "advice" : "Leave as it is unless the part is tall for its narrowest base or a print came loose or warped. Do not add a brim to parts that must stay separate at the first layer, such as print-in-place hinges: it joins them and is hard to remove."
+    },
+    {
+     "key" : "wall_sequence",
+     "advice" : "Leave at its default. On a hinge, changing it made the print longer."
+    }
+   ],
+   "facts" : [
+    "Acceptance check on the cross-shaped overhang test: supports above 60 degrees of overhang",
+    "On the bridging test the experts asked for supports under bridges longer than 10 mm; bottom-surface flow and speed per filament are to follow",
+    "Inside a hollow sphere the assistant had added supports that could not be taken out: add a support blocker for each enclosed cavity when supports are on",
+    "On a hinge the assistant had turned a brim on, which was hard to remove, and changed the wall order, which lengthened the print",
+    "The assistant had used a model's name to guess whether it was a test piece, and its answer changed from run to run"
+   ],
+   "sources" : [
+    {
+     "title" : "Snapmaker expert review of the V0.7 assistant, case re-check and new issues",
+     "url" : "https://wiki.snapmaker.com/en/snapmaker_u1"
+    }
+   ]
+  },
+  {
    "id" : "u1x-tall-thin-cylinder-seam-brim",
    "title" : "U1 expert case: tall thin cylinder, seam at the back, wide brim and cross hatch infill",
    "category" : "setting",

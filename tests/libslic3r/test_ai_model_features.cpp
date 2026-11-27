@@ -163,6 +163,131 @@ TEST_CASE("Assistant grades overhangs and finds bridges and floating areas", "[A
     }
 }
 
+TEST_CASE("Assistant advises on supports and brim by fixed rules", "[AIPrintAssistant][fast]")
+{
+    auto advice  = [](Fixture& f) { return AI::feature_report_json(f.detect())["advice"]; };
+    auto reasons = [](const json& list) {
+        std::set<std::string> found;
+        for (const auto& item : list)
+            found.insert(item["reason"].get<std::string>());
+        return found;
+    };
+    SECTION("A plain cube needs neither supports nor a brim")
+    {
+        Fixture f;
+        f.add(box(20, 20, 20));
+        const auto a = advice(f);
+        CHECK(a["supports"]["needed"] == false);
+        CHECK(a["supports"]["because"].empty());
+        CHECK_FALSE(a["supports"].contains("block_inside"));
+        CHECK(a["brim"]["decision"] == "leave");
+        CHECK(a["brim"]["because"].empty());
+    }
+    SECTION("A level overhang needs supports, whichever kinds the report lists")
+    {
+        Fixture f;
+        auto    shape = box(10, 10, 10, {10, 0, 0});
+        MeshBoolean::cgal::plus(shape, box(30, 10, 2, {0, 0, 10}));
+        f.add(std::move(shape));
+        const auto a = AI::feature_report_json(f.detect(), {"flat_top"}, 1)["advice"];
+        CHECK(a["supports"]["needed"] == true);
+        REQUIRE(a["supports"]["because"].size() == 2);
+        CHECK(reasons(a["supports"]["because"]) == std::set<std::string>{"overhang_steeper_than_deg"});
+        CHECK(a["supports"]["because"][0]["feature"] == "overhang-1");
+        CHECK(a["supports"]["because"][0]["value"].get<double>() > 85.);
+        CHECK(a["supports"]["because"][0]["limit"] == 60.);
+    }
+    SECTION("The support threshold decides which slopes count")
+    {
+        // The bottom face of a cube tilted by t degrees stands 90 - t from vertical.
+        Fixture gentle, steep;
+        gentle.add(tilted(box(20, 20, 20), 40.));
+        steep.add(tilted(box(20, 20, 20), 20.));
+        const auto report = gentle.detect();
+        REQUIRE(of(report, "overhang").size() == 1);
+        CHECK(AI::feature_report_json(report)["advice"]["supports"]["needed"] == false);
+        const auto a = advice(steep);
+        CHECK(a["supports"]["needed"] == true);
+        CHECK_THAT(a["supports"]["because"][0]["value"].get<double>(), WithinAbs(70., 1.));
+    }
+    SECTION("Bridges get supports past 10 mm")
+    {
+        for (const double span : {6., 30.}) {
+            INFO(span);
+            Fixture f;
+            f.add(box(5, 10, 10));
+            f.add(box(5, 10, 10, {5. + span, 0, 0}));
+            f.add(box(10. + span, 10, 2, {0, 0, 10}));
+            const auto report = f.detect();
+            REQUIRE(of(report, "bridge").size() == 1);
+            REQUIRE(of(report, "overhang").size() == 1);
+            INFO(of(report, "bridge")[0]->measures.dump());
+            INFO(of(report, "overhang")[0]->measures.dump());
+            const auto a = AI::feature_report_json(report)["advice"];
+            CHECK(a["supports"]["needed"] == (span > 10.));
+            if (span > 10.) {
+                CHECK(reasons(a["supports"]["because"]) == std::set<std::string>{"bridge_longer_than_mm"});
+                CHECK_THAT(a["supports"]["because"][0]["value"].get<double>(), WithinAbs(span, 1.));
+            }
+        }
+    }
+    SECTION("An area that starts in mid-air needs supports")
+    {
+        Fixture f;
+        f.add(box(5, 5, 10));
+        f.add(box(5, 5, 5, {20, 0, 5}));
+        const auto a = advice(f);
+        CHECK(a["supports"]["needed"] == true);
+        CHECK(reasons(a["supports"]["because"]).count("starts_in_mid_air") == 1);
+    }
+    SECTION("What lies inside a cavity is no reason for supports, and the cavity is blocked when something else is")
+    {
+        Fixture f;
+        f.add(box(20, 20, 20));
+        auto sphere = make_sphere(4);
+        sphere.translate(10, 10, 10);
+        f.add(std::move(sphere), ModelVolumeType::NEGATIVE_VOLUME);
+        auto a = advice(f);
+        CHECK(a["supports"]["needed"] == false);
+        CHECK_FALSE(a["supports"]["not_counted_inside_cavities"].empty());
+        CHECK_FALSE(a["supports"].contains("block_inside"));
+        // An arm outside the cube does need supports.
+        f.add(box(10, 10, 2, {20, 5, 16}));
+        a = advice(f);
+        CHECK(a["supports"]["needed"] == true);
+        CHECK(a["supports"]["block_inside"] == json({"cavity-1"}));
+        CHECK(reasons(a["supports"]["because"]) == std::set<std::string>{"overhang_steeper_than_deg"});
+        CHECK_FALSE(a["supports"]["not_counted_inside_cavities"].empty());
+    }
+    SECTION("A brim suits a tall narrow part and not parts that must stay separate")
+    {
+        Fixture tall;
+        tall.add(box(5, 5, 60));
+        auto a = advice(tall);
+        CHECK(a["brim"]["decision"] == "add");
+        CHECK(reasons(a["brim"]["because"]) == std::set<std::string>{"height_to_narrowest_base"});
+
+        // 0.2 mm apart there is a narrow gap; 0.8 mm apart there is none, but a brim would still join the parts.
+        for (const double gap : {0.2, 0.8, 5.}) {
+            INFO(gap);
+            Fixture f;
+            f.add(box(10, 10, 5));
+            f.add(box(10, 10, 5, {10. + gap, 0, 0}));
+            a = advice(f);
+            CHECK(a["brim"]["decision"] == (gap < 1. ? "avoid" : "leave"));
+            CHECK(reasons(a["brim"]["because"]).count("first_layer_islands_closer_than_mm") == (gap < 1. ? 1u : 0u));
+            CHECK(reasons(a["brim"]["because"]).count("narrow_gap_at_first_layer") == (gap < 0.45 ? 1u : 0u));
+        }
+        // Separate parts win over height.
+        Fixture hinge;
+        hinge.add(box(5, 5, 60));
+        hinge.add(box(5, 5, 60, {5.5, 0, 0}));
+        a = advice(hinge);
+        CHECK(a["brim"]["decision"] == "avoid");
+        CHECK(reasons(a["brim"]["because"]).count("height_to_narrowest_base") == 1);
+    }
+}
+
 TEST_CASE("Assistant finds thin walls, fine detail, small sections and thin plates", "[AIPrintAssistant][fast]")
 {
     SECTION("A 0.6 mm wall is thin for 0.45 mm lines but not for 0.25 mm lines")
@@ -514,6 +639,100 @@ TEST_CASE("Assistant adds and edits feature modifiers through model operations",
     // Moving the object makes the report stale.
     auto moved = prepare(model, "transform", {{"mode", "move"}, {"value", {5, 0, 0}}});
     CHECK_THROWS(prepare(moved.model, "add_feature_modifier", {{"feature_id", overhang->id}, {"shape", "box"}, {"settings", {{"wall_loops", 3}}}}));
+}
+
+TEST_CASE("Assistant blocks supports inside a cavity", "[AIPrintAssistant][fast]")
+{
+    Model                    model;
+    auto*                    object = model.add_object();
+    MixedFilamentManager     mixes;
+    std::vector<std::string> colors{"#FF0000"};
+    object->add_volume(box(20, 20, 20), ModelVolumeType::MODEL_PART, false);
+    auto sphere = make_sphere(4);
+    sphere.translate(10, 10, 10);
+    object->add_volume(std::move(sphere), ModelVolumeType::NEGATIVE_VOLUME, false);
+    object->add_instance()->set_offset({50, 50, 0});
+    object->invalidate_bounding_box();
+    const auto config   = settings();
+    const auto features = AI::detect_model_features(*object, 0, config);
+    auto       prepare  = [&](const json& parameters) {
+        const auto context = AI::capture_model_tool_context(model, {}, colors, mixes);
+        const auto op      = AI::parse_model_operation({{"context_id", context.id},
+                                                        {"operation", "add_feature_modifier"},
+                                                        {"object_id", std::to_string(object->id().id)},
+                                                        {"volume_id", ""},
+                                                        {"parameters", parameters}});
+        return AI::prepare_model_edit(model, mixes, colors, op, AI_ASSISTANT_RESOURCE_DIR, std::nullopt, &config, &features);
+    };
+    const auto cavity = of(features, "cavity").front();
+    const auto edit   = prepare({{"feature_id", cavity->id}, {"shape", "mesh"}, {"type", "support_blocker"}});
+    CHECK(edit.result["type"] == "support_blocker");
+    CHECK_FALSE(edit.result.contains("settings"));
+    const auto& volumes = edit.model.objects.front()->volumes;
+    const auto  added   = std::find_if(volumes.begin(), volumes.end(), [](const ModelVolume* v) { return v->is_support_blocker(); });
+    REQUIRE(added != volumes.end());
+    CHECK((*added)->config.keys().empty());
+    CHECK(std::none_of(volumes.begin(), volumes.end(), [](const ModelVolume* v) { return v->is_modifier(); }));
+    // It covers the void and the roof over it, where the supports would start.
+    const auto world = (*added)->mesh().transformed_bounding_box(edit.model.objects.front()->instances.front()->get_matrix() *
+                                                                 (*added)->get_matrix());
+    CHECK(world.contains(cavity->box.center()));
+    CHECK(world.max.z() >= cavity->box.max.z() + 0.9);
+    CHECK(world.max.z() < cavity->box.max.z() + 1.5);
+
+    CHECK_THROWS(prepare({{"feature_id", cavity->id}, {"shape", "mesh"}, {"type", "support_blocker"}, {"settings", {{"wall_loops", 3}}}}));
+    CHECK_THROWS(prepare({{"feature_id", cavity->id}, {"shape", "mesh"}}));
+    CHECK_THROWS(prepare({{"feature_id", cavity->id}, {"shape", "mesh"}, {"type", "enforcer"}}));
+}
+
+TEST_CASE("Assistant support blockers keep the slicer's supports out of a cavity", "[AIPrintAssistant][fast]")
+{
+    // Slice for real: a hollow sphere in a cube gets supports inside it when
+    // supports are on, and none once the cavity has its blocker.
+    MixedFilamentManager     mixes;
+    std::vector<std::string> colors{"#FF0000"};
+    auto support_length = [](const Model& model, const DynamicPrintConfig& config) {
+        Print print;
+        print.apply(model, config);
+        print.validate();
+        print.set_status_silent();
+        print.process();
+        double length = 0.;
+        for (const auto* layer : print.objects().front()->support_layers())
+            for (const auto* entity : layer->support_fills.flatten().entities)
+                length += entity->length();
+        return length;
+    };
+    for (const auto type : {stTreeAuto, stNormalAuto}) {
+        INFO(int(type));
+        auto config = settings();
+        config.set_key_value("enable_support", new ConfigOptionBool(true));
+        config.set_key_value("support_type", new ConfigOptionEnum<SupportType>(type));
+        Model model;
+        auto* object = model.add_object();
+        object->add_volume(box(30, 30, 30), ModelVolumeType::MODEL_PART, false);
+        auto sphere = make_sphere(8);
+        sphere.translate(15, 15, 15);
+        object->add_volume(std::move(sphere), ModelVolumeType::NEGATIVE_VOLUME, false);
+        object->add_instance()->set_offset({90, 90, 0});
+        object->invalidate_bounding_box();
+        const auto features = AI::detect_model_features(*object, 0, config);
+        const auto cavities = of(features, "cavity");
+        REQUIRE(cavities.size() == 1);
+        // Nothing outside the cavity needs supports, so the advice is to leave them off.
+        CHECK(AI::feature_report_json(features)["advice"]["supports"]["needed"] == false);
+        REQUIRE(support_length(model, config) > 0.);
+
+        const auto context = AI::capture_model_tool_context(model, {}, colors, mixes);
+        const auto op      = AI::parse_model_operation(
+            {{"context_id", context.id},
+             {"operation", "add_feature_modifier"},
+             {"object_id", std::to_string(object->id().id)},
+             {"volume_id", ""},
+             {"parameters", {{"feature_id", cavities[0]->id}, {"shape", "mesh"}, {"type", "support_blocker"}}}});
+        const auto edit = AI::prepare_model_edit(model, mixes, colors, op, AI_ASSISTANT_RESOURCE_DIR, std::nullopt, &config, &features);
+        CHECK(support_length(edit.model, config) == 0.);
+    }
 }
 
 TEST_CASE("Assistant feature detection agrees with the slicer", "[AIPrintAssistant][fast]")

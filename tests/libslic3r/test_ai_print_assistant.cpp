@@ -122,6 +122,10 @@ TEST_CASE("Assistant never edits printer settings", "[AIPrintAssistant][fast]")
         const std::string system  = AI::uses_chat_completions(provider) ? request["messages"][0]["content"].get<std::string>() :
                                                                           request["system"][0]["text"].get<std::string>();
         CHECK(system.find("Never change printer (machine) settings") != std::string::npos);
+        // Decisions the testers found changing from run to run follow the feature report's advice.
+        CHECK(system.find("advice.supports.needed") != std::string::npos);
+        CHECK(system.find("advice.supports.block_inside") != std::string::npos);
+        CHECK(system.find("advice.brim.decision") != std::string::npos);
     }
 }
 
