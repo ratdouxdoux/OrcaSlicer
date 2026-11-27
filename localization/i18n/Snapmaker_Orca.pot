@@ -16324,3 +16324,743 @@ msgstr ""
 msgid "Rebuild toolpath geometry on the GPU: much faster preview loading and lower memory on capable graphics cards. If the preview moves slower than before (for example on basic integrated graphics), turn this off to use the compatible renderer. Takes effect when the preview is reloaded."
 msgstr ""
 
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Add shape"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Create mixed filament"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Match a color"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Paint a surface"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Assign filament"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Transform model"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Drop to bed"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Reset variable layer height"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Duplicate"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Change part type"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Add feature modifier"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Change modifier settings"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Split into parts"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Combine shapes"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Simplify mesh"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Cut model"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Open model editor"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Edit in workspace"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Company network only. For a key, sign in at sso.s.com, open ai-gateway, subscribe to the basic plan and create an API key."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "small"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "large"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "medium"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+#, c-format
+msgid "Why: %s"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+#, c-format
+msgid "Expected effect: %s"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+#, c-format
+msgid "What it does: %s"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Global process"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Global filament"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Stopped"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "The request was cancelled."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Assistant"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "New chat"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Start a new conversation"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Assistant settings"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Hide assistant"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "  /  Set up in Settings"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "  /  Ready"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Live preview"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Apply changes"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Dismiss"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Revert changes"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Ask about your print"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Message the print assistant"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "+ Images"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Attach PNG or JPEG images"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Choose Object for individual overrides, or a Global scope to edit the shared preset."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Enter to send / Shift+Enter for a new line"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Thinking..."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid " · 1 tool"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+#, c-format
+msgid " · %d tools"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+#, c-format
+msgid " · %d failed"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Hide activity"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Show working status and tool calls"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Using tools..."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Responding..."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Working..."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Read print settings"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Inspected slice result"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Sliced plate"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Searched printing knowledge"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Read slice G-code"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Searched available settings"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Inspected models and colors"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Read available model tools"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Asked to change the edit scope"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Asked you to decide"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Generated a model"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Read the model's code"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Detected model features"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Update print settings"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid " — failed"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Connect your assistant"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Provider"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Paste your API key"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "API endpoint"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Messages, images, model summaries, lettering, filament recipes and public settings (including custom G-code) go to your provider. The Snapmaker AI Gateway and OpenRouter forward them to the provider of the model you choose. API usage is billed by the provider. Keys are saved per provider in your operating system's credential store. Clear the key and Save to remove it."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Developer tools"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Export context"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Load proposal"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Save change record"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Let's work on your print"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Describe what you want to make or improve, or attach a photo. I can design new models, edit models, add text, mix colors and adjust print settings."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Design a phone stand with a cable slot"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Add hello to the top of this model"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Help with a failed print"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Started fresh from the current project. The earlier preview changes were kept."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Something needs attention"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "You can adjust your message and try again."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "You"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Interrupted"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+#, c-format
+msgid "Could not reach %s"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+#, c-format
+msgid "%s is limiting requests"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+#, c-format
+msgid "%s is busy (HTTP %u)"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+#, c-format
+msgid "Waiting for %s to respond... %ds"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "No answer was returned."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Activity"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Preview ready. Apply keeps it; Dismiss removes it."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Ready"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+#, c-format
+msgid "%s is overloaded"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+#, c-format
+msgid "%s. Retrying in %ds (attempt %d of %d)..."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Waiting to retry. Stop cancels the request."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "The current slice is up to date."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Slicing plate..."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Waiting for your answer..."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+#, c-format
+msgid "The edit scope is already %s."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+#, c-format
+msgid "Switched the edit scope to %s."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Edit scope"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+#, c-format
+msgid "Kept the edit scope %s."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Change the edit scope?"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+#, c-format
+msgid "The assistant wants to switch from **%s** to **%s**."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+#, c-format
+msgid "Edits will change the shared preset \"%s\" and every object that uses it. You will not be asked again for this preset in this chat; each change still shows in the preview before you apply it."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+#, c-format
+msgid "Switch to %s"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+#, c-format
+msgid "Keep %s"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "The assistant is waiting for you to confirm or keep the edit scope."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+#, c-format
+msgid "Gains: %s"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+#, c-format
+msgid "Costs: %s"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Something else"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "You chose something else."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+#, c-format
+msgid "You chose %s. %s"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Your decision"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "The assistant is waiting for your decision."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "You kept the defaults."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Kept the defaults; nothing was changed."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "You allowed the change."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Change settings that normally keep their defaults?"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "The defaults of these settings already print well, so the assistant changes them only with your approval:"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Allow the change"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Keep the defaults"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "The assistant is waiting for you to allow the change or keep the defaults."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Analysing the model..."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+#, c-format
+msgid "Analysing the model... %ds"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+#, c-format
+msgid "Slicing plate... %d%%"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+#, c-format
+msgid "Estimated print time: %dh %02dm"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+#, c-format
+msgid "Slicing warnings: %d"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Generating model..."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+#, c-format
+msgid "Generating model... %ds"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Added a generated model"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Rebuilt a generated model"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "It is on the plate now. Ask for changes and the assistant rebuilds it in place."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Rebuilt in place, keeping its position and filament."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "This model changed after it was generated, so Discard is no longer available. Use Undo instead."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Discarded. The model was removed from the plate."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Discarded. The previous version is back."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Generated model discarded."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Changed manually"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "The project changed outside the assistant, so the live preview ended. Your edits and the assistant's changes are both kept, and Undo steps back through model changes. Keep chatting to continue from the current model and settings, or start a new chat."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "The project changed after you applied the assistant's changes, so Revert is no longer available. Undo steps back through model changes."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Changed manually. The assistant will use the current project."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Preview updated. Apply keeps it; Dismiss removes it."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+#, c-format
+msgid "Live preview (%d)"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+#, c-format
+msgid "Applied (%d)"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Changes applied."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Changes applied"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Kept all preview changes. Slice to inspect the print result."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Preview dismissed."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Changes reverted."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Preview dismissed"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Changes reverted"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Restored the models, colors and settings from before the preview."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Preview AI print settings"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "This preview affects the edited preset and objects that use it."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Settings changed in the preview"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Mixing recipe:"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+#, c-format
+msgid "Filament %d: %d%%"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Approximate preview color:"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Visible in the live preview."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "This step needs interaction in the workspace."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Open editor"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Run workspace action"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Workspace action"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Cancelled."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Continue in the workspace. Native dialogs or background work may still be active."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Attach screenshots or print photos"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Save the assistant's change record"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Change record saved."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Export assistant context"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Context exported. A proposal must echo its context ID and object ID."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Load assistant proposal"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "AI assistant"
+msgstr ""

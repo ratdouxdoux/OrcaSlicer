@@ -15726,3 +15726,566 @@ msgstr "  • 接触面图案 → 交叠直线\n"
 #, c-format, boost-format
 msgid "  • Interface spacing: %.2f → 0 mm\n"
 msgstr "  • 接触面间距：%.2f → 0 mm\n"
+
+msgid "Add shape"
+msgstr "添加形状"
+
+msgid "Create mixed filament"
+msgstr "创建混色耗材"
+
+msgid "Match a color"
+msgstr "匹配颜色"
+
+msgid "Paint a surface"
+msgstr "表面涂色"
+
+msgid "Assign filament"
+msgstr "指定耗材"
+
+msgid "Transform model"
+msgstr "变换模型"
+
+msgid "Drop to bed"
+msgstr "落到热床"
+
+msgid "Reset variable layer height"
+msgstr "重置可变层高"
+
+msgid "Duplicate"
+msgstr "复制"
+
+msgid "Change part type"
+msgstr "更改零件类型"
+
+msgid "Add feature modifier"
+msgstr "添加特征修改器"
+
+msgid "Change modifier settings"
+msgstr "更改修改器设置"
+
+msgid "Split into parts"
+msgstr "拆分为零件"
+
+msgid "Combine shapes"
+msgstr "合并形状"
+
+msgid "Simplify mesh"
+msgstr "简化网格"
+
+msgid "Cut model"
+msgstr "切割模型"
+
+msgid "Open model editor"
+msgstr "打开模型编辑器"
+
+msgid "Edit in workspace"
+msgstr "在工作区中编辑"
+
+msgid "Company network only. For a key, sign in at sso.s.com, open ai-gateway, subscribe to the basic plan and create an API key."
+msgstr "仅限公司网络。获取密钥：登录 sso.s.com，打开 ai-gateway，订阅基础套餐并创建 API 密钥。"
+
+msgid "small"
+msgstr "小"
+
+msgid "large"
+msgstr "大"
+
+msgid "medium"
+msgstr "中"
+
+#, c-format
+msgid "Why: %s"
+msgstr "原因：%s"
+
+#, c-format
+msgid "Expected effect: %s"
+msgstr "预期影响：%s"
+
+#, c-format
+msgid "What it does: %s"
+msgstr "作用：%s"
+
+msgid "Global process"
+msgstr "全局工艺"
+
+msgid "Global filament"
+msgstr "全局耗材"
+
+msgid "Stopped"
+msgstr "已停止"
+
+msgid "The request was cancelled."
+msgstr "请求已取消。"
+
+msgid "Assistant"
+msgstr "助手"
+
+msgid "New chat"
+msgstr "新对话"
+
+msgid "Start a new conversation"
+msgstr "开始新的对话"
+
+msgid "Assistant settings"
+msgstr "助手设置"
+
+msgid "Hide assistant"
+msgstr "隐藏助手"
+
+msgid "  /  Set up in Settings"
+msgstr "  /  请在设置中配置"
+
+msgid "  /  Ready"
+msgstr "  /  就绪"
+
+msgid "Live preview"
+msgstr "实时预览"
+
+msgid "Apply changes"
+msgstr "应用更改"
+
+msgid "Dismiss"
+msgstr "放弃"
+
+msgid "Revert changes"
+msgstr "还原更改"
+
+msgid "Ask about your print"
+msgstr "询问与打印有关的问题"
+
+msgid "Message the print assistant"
+msgstr "给打印助手发消息"
+
+msgid "+ Images"
+msgstr "+ 图片"
+
+msgid "Attach PNG or JPEG images"
+msgstr "添加 PNG 或 JPEG 图片"
+
+msgid "Choose Object for individual overrides, or a Global scope to edit the shared preset."
+msgstr "选择“对象”可单独覆盖设置，选择全局范围则编辑共享预设。"
+
+msgid "Enter to send / Shift+Enter for a new line"
+msgstr "按 Enter 发送 / Shift+Enter 换行"
+
+msgid "Thinking..."
+msgstr "思考中..."
+
+msgid " · 1 tool"
+msgstr " · 1 个工具"
+
+#, c-format
+msgid " · %d tools"
+msgstr " · %d 个工具"
+
+#, c-format
+msgid " · %d failed"
+msgstr " · %d 个失败"
+
+msgid "Hide activity"
+msgstr "隐藏活动"
+
+msgid "Show working status and tool calls"
+msgstr "显示工作状态和工具调用"
+
+msgid "Using tools..."
+msgstr "正在使用工具..."
+
+msgid "Responding..."
+msgstr "正在回复..."
+
+msgid "Working..."
+msgstr "处理中..."
+
+msgid "Read print settings"
+msgstr "读取了打印设置"
+
+msgid "Inspected slice result"
+msgstr "检查了切片结果"
+
+msgid "Sliced plate"
+msgstr "已切片"
+
+msgid "Searched printing knowledge"
+msgstr "搜索了打印知识"
+
+msgid "Read slice G-code"
+msgstr "读取了切片 G-code"
+
+msgid "Searched available settings"
+msgstr "搜索了可用设置"
+
+msgid "Inspected models and colors"
+msgstr "检查了模型和颜色"
+
+msgid "Read available model tools"
+msgstr "读取了可用的模型工具"
+
+msgid "Asked to change the edit scope"
+msgstr "请求更改编辑范围"
+
+msgid "Asked you to decide"
+msgstr "请您做出选择"
+
+msgid "Generated a model"
+msgstr "生成了模型"
+
+msgid "Read the model's code"
+msgstr "读取了模型代码"
+
+msgid "Detected model features"
+msgstr "识别了模型特征"
+
+msgid "Update print settings"
+msgstr "更新打印设置"
+
+msgid " — failed"
+msgstr " — 失败"
+
+msgid "Connect your assistant"
+msgstr "连接您的助手"
+
+msgid "Provider"
+msgstr "服务商"
+
+msgid "Paste your API key"
+msgstr "粘贴您的 API 密钥"
+
+msgid "API endpoint"
+msgstr "API 端点"
+
+msgid "Messages, images, model summaries, lettering, filament recipes and public settings (including custom G-code) go to your provider. The Snapmaker AI Gateway and OpenRouter forward them to the provider of the model you choose. API usage is billed by the provider. Keys are saved per provider in your operating system's credential store. Clear the key and Save to remove it."
+msgstr "消息、图片、模型摘要、文字内容、耗材配方和公开设置（包括自定义 G-code）会发送给您的服务商。Snapmaker AI Gateway 和 OpenRouter 会将它们转发给所选模型的提供方。API 用量由服务商计费。密钥按服务商保存在操作系统的凭据存储中。清空密钥并保存即可将其删除。"
+
+msgid "Developer tools"
+msgstr "开发者工具"
+
+msgid "Export context"
+msgstr "导出上下文"
+
+msgid "Load proposal"
+msgstr "加载方案"
+
+msgid "Save change record"
+msgstr "保存更改记录"
+
+msgid "Let's work on your print"
+msgstr "一起来完成您的打印"
+
+msgid "Describe what you want to make or improve, or attach a photo. I can design new models, edit models, add text, mix colors and adjust print settings."
+msgstr "描述您想制作或改进的内容，或添加一张照片。我可以设计新模型、编辑模型、添加文字、混色并调整打印设置。"
+
+msgid "Design a phone stand with a cable slot"
+msgstr "设计一个带走线槽的手机支架"
+
+msgid "Add hello to the top of this model"
+msgstr "在这个模型顶部添加 hello"
+
+msgid "Help with a failed print"
+msgstr "帮我分析一次失败的打印"
+
+msgid "Started fresh from the current project. The earlier preview changes were kept."
+msgstr "已基于当前项目重新开始。之前预览的更改已保留。"
+
+msgid "Something needs attention"
+msgstr "有问题需要注意"
+
+msgid "You can adjust your message and try again."
+msgstr "您可以修改消息后重试。"
+
+msgid "You"
+msgstr "您"
+
+msgid "Interrupted"
+msgstr "已中断"
+
+#, c-format
+msgid "Could not reach %s"
+msgstr "无法连接 %s"
+
+#, c-format
+msgid "%s is limiting requests"
+msgstr "%s 正在限制请求"
+
+#, c-format
+msgid "%s is busy (HTTP %u)"
+msgstr "%s 繁忙（HTTP %u）"
+
+#, c-format
+msgid "Waiting for %s to respond... %ds"
+msgstr "正在等待 %s 响应... %d 秒"
+
+msgid "No answer was returned."
+msgstr "未返回任何回答。"
+
+msgid "Activity"
+msgstr "活动"
+
+msgid "Preview ready. Apply keeps it; Dismiss removes it."
+msgstr "预览已就绪。“应用”保留，“放弃”移除。"
+
+msgid "Ready"
+msgstr "就绪"
+
+#, c-format
+msgid "%s is overloaded"
+msgstr "%s 负载过高"
+
+#, c-format
+msgid "%s. Retrying in %ds (attempt %d of %d)..."
+msgstr "%s。将在 %d 秒后重试（第 %d 次，共 %d 次）..."
+
+msgid "Waiting to retry. Stop cancels the request."
+msgstr "等待重试。点击停止可取消请求。"
+
+msgid "The current slice is up to date."
+msgstr "当前切片已是最新。"
+
+msgid "Slicing plate..."
+msgstr "正在切片..."
+
+msgid "Waiting for your answer..."
+msgstr "等待您的回答..."
+
+#, c-format
+msgid "The edit scope is already %s."
+msgstr "编辑范围已经是%s。"
+
+#, c-format
+msgid "Switched the edit scope to %s."
+msgstr "已将编辑范围切换为%s。"
+
+msgid "Edit scope"
+msgstr "编辑范围"
+
+#, c-format
+msgid "Kept the edit scope %s."
+msgstr "保持编辑范围为%s。"
+
+msgid "Change the edit scope?"
+msgstr "更改编辑范围？"
+
+#, c-format
+msgid "The assistant wants to switch from **%s** to **%s**."
+msgstr "助手希望从 **%s** 切换到 **%s**。"
+
+#, c-format
+msgid "Edits will change the shared preset \"%s\" and every object that uses it. You will not be asked again for this preset in this chat; each change still shows in the preview before you apply it."
+msgstr "修改将更改共享预设“%s”以及所有使用它的对象。在本次对话中不会再就此预设询问；每项更改在应用前仍会显示在预览中。"
+
+#, c-format
+msgid "Switch to %s"
+msgstr "切换到%s"
+
+#, c-format
+msgid "Keep %s"
+msgstr "保持%s"
+
+msgid "The assistant is waiting for you to confirm or keep the edit scope."
+msgstr "助手正在等待您确认或保持编辑范围。"
+
+#, c-format
+msgid "Gains: %s"
+msgstr "好处：%s"
+
+#, c-format
+msgid "Costs: %s"
+msgstr "代价：%s"
+
+msgid "Something else"
+msgstr "其他"
+
+msgid "You chose something else."
+msgstr "您选择了其他方案。"
+
+#, c-format
+msgid "You chose %s. %s"
+msgstr "您选择了 %s. %s"
+
+msgid "Your decision"
+msgstr "请您决定"
+
+msgid "The assistant is waiting for your decision."
+msgstr "助手正在等待您的决定。"
+
+msgid "You kept the defaults."
+msgstr "您保留了默认值。"
+
+msgid "Kept the defaults; nothing was changed."
+msgstr "已保留默认值；未做任何更改。"
+
+msgid "You allowed the change."
+msgstr "您允许了此更改。"
+
+msgid "Change settings that normally keep their defaults?"
+msgstr "更改通常保持默认值的设置？"
+
+msgid "The defaults of these settings already print well, so the assistant changes them only with your approval:"
+msgstr "这些设置的默认值已能获得良好的打印效果，因此助手只有在您同意后才会更改："
+
+msgid "Allow the change"
+msgstr "允许更改"
+
+msgid "Keep the defaults"
+msgstr "保留默认值"
+
+msgid "The assistant is waiting for you to allow the change or keep the defaults."
+msgstr "助手正在等待您允许更改或保留默认值。"
+
+msgid "Analysing the model..."
+msgstr "正在分析模型..."
+
+#, c-format
+msgid "Analysing the model... %ds"
+msgstr "正在分析模型... %d 秒"
+
+#, c-format
+msgid "Slicing plate... %d%%"
+msgstr "正在切片... %d%%"
+
+#, c-format
+msgid "Estimated print time: %dh %02dm"
+msgstr "预计打印时间：%d 小时 %02d 分钟"
+
+#, c-format
+msgid "Slicing warnings: %d"
+msgstr "切片警告：%d"
+
+msgid "Generating model..."
+msgstr "正在生成模型..."
+
+#, c-format
+msgid "Generating model... %ds"
+msgstr "正在生成模型... %d 秒"
+
+msgid "Added a generated model"
+msgstr "添加了生成的模型"
+
+msgid "Rebuilt a generated model"
+msgstr "重新生成了模型"
+
+msgid "It is on the plate now. Ask for changes and the assistant rebuilds it in place."
+msgstr "模型已放到盘上。提出修改要求，助手会原地重新生成。"
+
+msgid "Rebuilt in place, keeping its position and filament."
+msgstr "已原地重新生成，位置和耗材保持不变。"
+
+msgid "This model changed after it was generated, so Discard is no longer available. Use Undo instead."
+msgstr "该模型在生成后已被修改，无法再丢弃。请改用撤销。"
+
+msgid "Discarded. The model was removed from the plate."
+msgstr "已丢弃。模型已从盘上移除。"
+
+msgid "Discarded. The previous version is back."
+msgstr "已丢弃。已恢复上一版本。"
+
+msgid "Generated model discarded."
+msgstr "已丢弃生成的模型。"
+
+msgid "Changed manually"
+msgstr "已手动更改"
+
+msgid "The project changed outside the assistant, so the live preview ended. Your edits and the assistant's changes are both kept, and Undo steps back through model changes. Keep chatting to continue from the current model and settings, or start a new chat."
+msgstr "项目在助手之外发生了更改，实时预览已结束。您的编辑和助手的更改都已保留，可用撤销逐步回退模型更改。继续对话将基于当前的模型和设置，或开始新的对话。"
+
+msgid "The project changed after you applied the assistant's changes, so Revert is no longer available. Undo steps back through model changes."
+msgstr "在您应用助手的更改后项目又发生了变化，因此无法再还原。可用撤销逐步回退模型更改。"
+
+msgid "Changed manually. The assistant will use the current project."
+msgstr "已手动更改。助手将使用当前项目。"
+
+msgid "Preview updated. Apply keeps it; Dismiss removes it."
+msgstr "预览已更新。“应用”保留，“放弃”移除。"
+
+#, c-format
+msgid "Live preview (%d)"
+msgstr "实时预览（%d）"
+
+#, c-format
+msgid "Applied (%d)"
+msgstr "已应用（%d）"
+
+msgid "Changes applied."
+msgstr "更改已应用。"
+
+msgid "Changes applied"
+msgstr "更改已应用"
+
+msgid "Kept all preview changes. Slice to inspect the print result."
+msgstr "已保留预览中的全部更改。请切片查看打印结果。"
+
+msgid "Preview dismissed."
+msgstr "预览已放弃。"
+
+msgid "Changes reverted."
+msgstr "更改已还原。"
+
+msgid "Preview dismissed"
+msgstr "预览已放弃"
+
+msgid "Changes reverted"
+msgstr "更改已还原"
+
+msgid "Restored the models, colors and settings from before the preview."
+msgstr "已恢复预览之前的模型、颜色和设置。"
+
+msgid "Preview AI print settings"
+msgstr "预览 AI 打印设置"
+
+msgid "This preview affects the edited preset and objects that use it."
+msgstr "此预览会影响正在编辑的预设及使用它的对象。"
+
+msgid "Settings changed in the preview"
+msgstr "预览中更改的设置"
+
+msgid "Mixing recipe:"
+msgstr "混色配方："
+
+#, c-format
+msgid "Filament %d: %d%%"
+msgstr "耗材 %d：%d%%"
+
+msgid "Approximate preview color:"
+msgstr "近似预览颜色："
+
+msgid "Visible in the live preview."
+msgstr "已显示在实时预览中。"
+
+msgid "This step needs interaction in the workspace."
+msgstr "此步骤需要在工作区中操作。"
+
+msgid "Open editor"
+msgstr "打开编辑器"
+
+msgid "Run workspace action"
+msgstr "执行工作区操作"
+
+msgid "Workspace action"
+msgstr "工作区操作"
+
+msgid "Cancelled."
+msgstr "已取消。"
+
+msgid "Continue in the workspace. Native dialogs or background work may still be active."
+msgstr "请在工作区中继续。原生对话框或后台任务可能仍在进行。"
+
+msgid "Attach screenshots or print photos"
+msgstr "添加截图或打印照片"
+
+msgid "Save the assistant's change record"
+msgstr "保存助手的更改记录"
+
+msgid "Change record saved."
+msgstr "更改记录已保存。"
+
+msgid "Export assistant context"
+msgstr "导出助手上下文"
+
+msgid "Context exported. A proposal must echo its context ID and object ID."
+msgstr "上下文已导出。方案必须回传其上下文 ID 和对象 ID。"
+
+msgid "Load assistant proposal"
+msgstr "加载助手方案"
+
+msgid "AI assistant"
+msgstr "AI 助手"
