@@ -322,6 +322,7 @@ private:
     std::unique_ptr<AI::LivePreview>  m_preview;
     // A preview ended by manual edits; reported to the provider with the next message.
     bool                              m_project_edited = false;
+    bool                              m_jump_to_end    = false; // The next layout scrolls to the newest message, wherever the view is.
     json                              m_last_tool_result;
     wxPoint                           m_resize_start;
     int                               m_resize_width   = 0;
@@ -739,7 +740,10 @@ void AIPrintAssistantPanel::layout_chat(bool scroll)
     int scroll_x, scroll_y, unit_x, unit_y;
     m_body->GetViewStart(&scroll_x, &scroll_y);
     m_body->GetScrollPixelsPerUnit(&unit_x, &unit_y);
-    const bool follow = scroll && scroll_y * unit_y + m_body->GetClientSize().y >= m_body->GetVirtualSize().y - FromDIP(36);
+    // New text is followed while the view is at the end; scrolling up stops
+    // that, and sending a message brings the view back.
+    const bool follow = scroll && (std::exchange(m_jump_to_end, false) ||
+                                   scroll_y * unit_y + m_body->GetClientSize().y >= m_body->GetVirtualSize().y - FromDIP(36));
     Layout();
     m_body->Layout();
     for (auto& block : m_texts) {
@@ -1206,9 +1210,11 @@ void AIPrintAssistantPanel::request_proposal()
         m_thumbnails.clear();
         m_image_list->Clear();
         m_attachments->Hide();
-        m_rounds = 0;
+        m_rounds      = 0;
+        m_jump_to_end = true;
         begin_activity();
         start_request();
+        layout_chat();
     } catch (const std::exception& error) {
         cancel_request(_L("Interrupted"));
         show_error(error);
