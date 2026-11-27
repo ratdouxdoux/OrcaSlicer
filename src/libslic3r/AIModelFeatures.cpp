@@ -1366,6 +1366,7 @@ constexpr double SUPPORT_BRIDGE_SPAN_MM = 10.; // a longer bridge gets support
 constexpr double BRIDGED_PERCENT        = 90.; // an overhang bridged this far is judged as a bridge
 constexpr double BRIM_HEIGHT_TO_BASE    = 5.;  // a part this many times taller than its narrowest base gets a brim
 constexpr double SEPARATE_PARTS_MM      = 1.;  // a brim would join first-layer islands closer than this
+constexpr double SUPPORT_MARK_AREA_MM2  = 50.; // supports leave marks worth asking about on a face this large
 constexpr size_t MAX_ADVICE_ITEMS       = 8;
 
 json feature_advice(const FeatureReport& report)
@@ -1390,7 +1391,7 @@ json feature_advice(const FeatureReport& report)
         });
     };
 
-    json   because = json::array(), inside = json::array();
+    json   because = json::array(), inside = json::array(), touches = json::array();
     size_t more    = 0;
     auto   reason  = [&](const ModelFeature& feature, json item) {
         item["feature"] = feature.id;
@@ -1403,8 +1404,12 @@ json feature_advice(const FeatureReport& report)
     const double steepest_unsupported = 90. - p.support_angle;
     for (const auto& feature : report.features) {
         const auto& m = feature.measures;
-        if (feature.kind == "overhang" && m.value("needs_support", false) && m.value("bridged_percent", 0.) < BRIDGED_PERCENT)
+        if (feature.kind == "overhang" && m.value("needs_support", false) && m.value("bridged_percent", 0.) < BRIDGED_PERCENT) {
             reason(feature, {{"reason", "overhang_steeper_than_deg"}, {"value", m.at("angle_from_vertical_deg").at(1)}, {"limit", steepest_unsupported}});
+            // Supports leave marks where they meet the part: on a large face the user may care which one.
+            if (m.value("area_mm2", 0.) >= SUPPORT_MARK_AREA_MM2 && !enclosed(feature) && touches.size() < MAX_ADVICE_ITEMS)
+                touches.push_back({{"feature", feature.id}, {"area_mm2", m.at("area_mm2")}});
+        }
         else if (feature.kind == "bridge" && m.value("span_mm", 0.) > SUPPORT_BRIDGE_SPAN_MM)
             reason(feature, {{"reason", "bridge_longer_than_mm"}, {"value", m.at("span_mm")}, {"limit", SUPPORT_BRIDGE_SPAN_MM}});
         else if (feature.kind == "floating")
@@ -1415,6 +1420,8 @@ json feature_advice(const FeatureReport& report)
         supports["more_reasons"] = more;
     if (!inside.empty())
         supports["not_counted_inside_cavities"] = std::move(inside);
+    if (!touches.empty())
+        supports["touches"] = std::move(touches);
     if (supports["needed"] == true && !cavities.empty()) {
         // Largest first, as the features are ordered.
         supports["block_inside"] = json::array();
@@ -1449,7 +1456,8 @@ json feature_advice(const FeatureReport& report)
              "Fixed rules on the measures above, the same on every run. supports.needed: an overhang steeper than limit degrees from "
              "vertical that is not a bridge, a bridge longer than 10 mm, or an area that starts in mid-air; what lies inside an "
              "enclosed cavity is not counted, because supports there cannot be removed. block_inside: cavities to keep supports "
-             "out of when supports are on. brim.decision: add = tall for its narrowest base; avoid = a brim would join parts that "
+             "out of when supports are on. touches: faces of 50 mm2 or more that supports would mark. brim.decision: add = tall "
+             "for its narrowest base; avoid = a brim would join parts that "
              "must stay separate; leave = keep the brim settings as they are."}};
 }
 } // namespace

@@ -196,6 +196,10 @@ TEST_CASE("Assistant advises on supports and brim by fixed rules", "[AIPrintAssi
         CHECK(a["supports"]["because"][0]["feature"] == "overhang-1");
         CHECK(a["supports"]["because"][0]["value"].get<double>() > 85.);
         CHECK(a["supports"]["because"][0]["limit"] == 60.);
+        // Both undersides are large enough for support marks to matter.
+        REQUIRE(a["supports"]["touches"].size() == 2);
+        CHECK(a["supports"]["touches"][0]["feature"] == "overhang-1");
+        CHECK_THAT(a["supports"]["touches"][0]["area_mm2"].get<double>(), WithinAbs(100., 0.5));
     }
     SECTION("The support threshold decides which slopes count")
     {
@@ -230,6 +234,16 @@ TEST_CASE("Assistant advises on supports and brim by fixed rules", "[AIPrintAssi
                 CHECK_THAT(a["supports"]["because"][0]["value"].get<double>(), WithinAbs(span, 1.));
             }
         }
+    }
+    SECTION("A small overhang needs supports but is not worth a question")
+    {
+        Fixture f;
+        auto    shape = box(10, 10, 10);
+        MeshBoolean::cgal::plus(shape, box(4, 4, 2, {10, 3, 8}));
+        f.add(std::move(shape));
+        const auto a = advice(f);
+        CHECK(a["supports"]["needed"] == true);
+        CHECK_FALSE(a["supports"].contains("touches"));
     }
     SECTION("An area that starts in mid-air needs supports")
     {
