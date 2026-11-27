@@ -12,6 +12,7 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <utility>
 #include <wx/base64.h>
@@ -28,6 +29,7 @@
 #include <wx/html/htmlcell.h>
 #include <wx/listbox.h>
 #include <wx/mstream.h>
+#include <wx/wrapsizer.h>
 #include <wx/msgdlg.h>
 #include <wx/scrolwin.h>
 #include <wx/sizer.h>
@@ -274,16 +276,16 @@ private:
         std::chrono::steady_clock::time_point since;
     };
     std::optional<SliceWait> m_slice;
-    // A tool call paused on a question to the user: request_edit_scope, and
+    // A tool call paused on a question to the user: request_edit_scope,
     // propose_settings when it would change settings that normally keep their
-    // defaults. The queue resumes when they answer on the card.
+    // defaults, and ask_user. The queue resumes when they press a button on the card.
     struct Confirmation
     {
         AI::ChatToolCall call;
-        // Carries out the user's choice and returns the tool result; note is shown on the card.
-        std::function<json(bool accepted, wxString& note)> answer;
+        // Carries out the choice, the index of the button pressed, and returns the tool result; note is shown on the card.
+        std::function<json(size_t choice, wxString& note)> answer;
         json                                               stopped; // The result if the user stops the assistant instead.
-        wxWeakRef<Button>                                  accept, decline;
+        std::vector<wxWeakRef<Button>>                     buttons;
         wxWeakRef<Label>                                   outcome;
     };
     std::optional<Confirmation> m_confirmation;
@@ -323,6 +325,8 @@ private:
     // A preview ended by manual edits; reported to the provider with the next message.
     bool                              m_project_edited = false;
     bool                              m_jump_to_end    = false; // The next layout scrolls to the newest message, wherever the view is.
+    // Shared presets the user agreed to edit in this conversation: scope and preset name.
+    std::set<std::pair<AI::Scope, std::string>> m_agreed_presets;
     json                              m_last_tool_result;
     wxPoint                           m_resize_start;
     int                               m_resize_width   = 0;
@@ -365,10 +369,10 @@ private:
     void          ask(Confirmation                 confirmation,
                       const wxString&              title,
                       const std::vector<wxString>& texts,
-                      const wxString&              accept,
-                      const wxString&              decline,
+                      const std::vector<wxString>& buttons,
                       const wxString&              status);
-    void          answer_confirmation(bool accepted);
+    void          answer_confirmation(size_t choice);
+    bool          ask_user(const AI::ChatToolCall& call);
     bool          request_scope(const AI::ChatToolCall& call);
     bool          request_defaults(const AI::ChatToolCall& call, const AI::Proposal& proposal);
     bool          start_features(const AI::ChatToolCall& call);
@@ -898,6 +902,7 @@ void AIPrintAssistantPanel::add_tool_card(const AI::ChatToolCall& call, const js
                  call.name == "get_model_context"  ? _L("Inspected models and colors") :
                  call.name == "list_model_tools"   ? _L("Read available model tools") :
                  call.name == "request_edit_scope" ? _L("Asked to change the edit scope") :
+                 call.name == "ask_user"           ? _L("Asked you to decide") :
                  call.name == "generate_model"     ? _L("Generated a model") :
                  call.name == "get_model_source"   ? _L("Read the model's code") :
                  call.name == "get_model_features" ? _L("Detected model features") :
@@ -1115,6 +1120,7 @@ void AIPrintAssistantPanel::new_chat()
     m_tool_summary.clear();
     m_texts.clear();
     m_generated.clear();
+    m_agreed_presets.clear();
     m_messages->Clear(true);
     m_history = json::array();
     m_images.clear();
@@ -1445,6 +1451,10 @@ void AIPrintAssistantPanel::run_tools()
                 if (request_scope(call))
                     return;
                 result = m_last_tool_result;
+            } else if (call.name == "ask_user") {
+                // answer_confirmation records this result and resumes the queue.
+                if (ask_user(call))
+                    return;
             } else if (call.name == "generate_model") {
                 // poll_generation records this result and resumes the queue.
                 start_generation(call);
@@ -1519,29 +1529,28 @@ bool AIPrintAssistantPanel::start_slice(const AI::ChatToolCall& call)
 
 // Shows a question on a card that stays in the transcript, so the user sees what
 // was asked and answered, and pauses the tool queue until they choose.
+// The first button is the one the card recommends.
 void AIPrintAssistantPanel::ask(Confirmation                 confirmation,
                                 const wxString&              title,
                                 const std::vector<wxString>& texts,
-                                const wxString&              accept,
-                                const wxString&              decline,
+                                const std::vector<wxString>& buttons,
                                 const wxString&              status)
 {
     auto* card = add_card(title);
     for (const auto& text : texts)
         add_text(card, text);
-    auto* yes     = assistant_button(card, accept, true);
-    auto* no      = assistant_button(card, decline);
-    auto* actions = new wxBoxSizer(wxHORIZONTAL);
-    actions->Add(yes, 0, wxRIGHT, FromDIP(6));
-    actions->Add(no);
-    card->GetSizer()->Add(actions, 0, wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(10));
+    // Several options do not fit side by side in a narrow sidebar.
+    auto* actions = new wxWrapSizer(wxHORIZONTAL);
+    for (size_t i = 0; i < buttons.size(); ++i) {
+        auto* button = assistant_button(card, buttons[i], i == 0);
+        actions->Add(button, 0, wxRIGHT | wxBOTTOM, FromDIP(6));
+        button->Bind(wxEVT_BUTTON, [this, i](wxCommandEvent&) { answer_confirmation(i); });
+        confirmation.buttons.emplace_back(button);
+    }
+    card->GetSizer()->Add(actions, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(10));
     auto* outcome = add_label(card, wxEmptyString, Label::Body_12, true);
     outcome->Hide();
     card->GetSizer()->Add(outcome, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(10));
-    yes->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { answer_confirmation(true); });
-    no->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { answer_confirmation(false); });
-    confirmation.accept  = yes;
-    confirmation.decline = no;
     confirmation.outcome = outcome;
     m_confirmation       = std::move(confirmation);
     update_activity(_L("Waiting for your answer..."));
@@ -1550,14 +1559,14 @@ void AIPrintAssistantPanel::ask(Confirmation                 confirmation,
     layout_chat();
 }
 
-void AIPrintAssistantPanel::answer_confirmation(bool accepted)
+void AIPrintAssistantPanel::answer_confirmation(size_t choice)
 {
     if (!m_confirmation)
         return;
     try {
         auto confirmation = std::move(*m_confirmation);
         m_confirmation.reset();
-        for (auto* button : {confirmation.accept.get(), confirmation.decline.get()})
+        for (const auto& button : confirmation.buttons)
             if (button)
                 button->Disable();
         m_tool_summary.clear();
@@ -1565,7 +1574,7 @@ void AIPrintAssistantPanel::answer_confirmation(bool accepted)
         bool     failed = false;
         wxString note;
         try {
-            result = confirmation.answer(accepted, note);
+            result = confirmation.answer(choice, note);
         } catch (const std::exception& error) {
             failed = true;
             result = {{"message", error.what()}};
@@ -1600,19 +1609,7 @@ bool AIPrintAssistantPanel::request_scope(const AI::ChatToolCall& call)
             throw std::runtime_error("The requested preset is unavailable.");
         preset = tab->m_presets->get_edited_preset().name;
     }
-    Confirmation confirmation;
-    confirmation.call    = call;
-    confirmation.stopped = {{"status", "stopped"},
-                            {"edit_scope", AI::scope_name(current)},
-                            {"message", "The user stopped the assistant without answering. The edit scope did not change."}};
-    confirmation.answer  = [this, current, to = request.scope, preset](bool accepted, wxString& note) -> json {
-        if (!accepted) {
-            note = m_tool_summary = wxString::Format(_L("Kept the edit scope %s."), scope_label(current));
-            return {{"status", "declined"},
-                    {"edit_scope", AI::scope_name(current)},
-                    {"message", "The user kept the current edit scope. Do not ask again for this change; explain what they can do "
-                                "instead."}};
-        }
+    auto change = [this, current, to = request.scope, preset](wxString& note) -> json {
         // Matches selected_scope(): the combo lists the scopes in enum order.
         m_scope->SetSelection(int(to));
         invalidate_proposal();
@@ -1625,14 +1622,72 @@ bool AIPrintAssistantPanel::request_scope(const AI::ChatToolCall& call)
             result["preset"] = preset;
         return result;
     };
+    // Object overrides touch one object and nothing shared, and a preset the
+    // user already agreed to edit in this conversation needs no second question.
+    // Both switch at once, with a line in the transcript so it does not go unseen.
+    if (request.scope == AI::Scope::Object || m_agreed_presets.count({request.scope, preset}) > 0) {
+        wxString note;
+        m_last_tool_result = change(note);
+        add_message(_L("Edit scope"), note + " " + from_utf8(request.reason));
+        return false;
+    }
+    Confirmation confirmation;
+    confirmation.call    = call;
+    confirmation.stopped = {{"status", "stopped"},
+                            {"edit_scope", AI::scope_name(current)},
+                            {"message", "The user stopped the assistant without answering. The edit scope did not change."}};
+    confirmation.answer  = [this, current, to = request.scope, preset, change](size_t choice, wxString& note) -> json {
+        if (choice != 0) {
+            note = m_tool_summary = wxString::Format(_L("Kept the edit scope %s."), scope_label(current));
+            return {{"status", "declined"},
+                    {"edit_scope", AI::scope_name(current)},
+                    {"message", "The user kept the current edit scope. Do not ask again for this change; explain what they can do "
+                                "instead."}};
+        }
+        m_agreed_presets.insert({to, preset});
+        return change(note);
+    };
     ask(std::move(confirmation), _L("Change the edit scope?"),
         {wxString::Format(_L("The assistant wants to switch from **%s** to **%s**."), scope_label(current), scope_label(request.scope)),
          from_utf8(request.reason),
-         request.scope == AI::Scope::Object ?
-             _L("Edits will be stored as overrides on individual objects; the shared presets stay unchanged.") :
-             wxString::Format(_L("Edits will change the shared preset \"%s\" and every object that uses it."), from_utf8(preset))},
-        wxString::Format(_L("Switch to %s"), scope_label(request.scope)), wxString::Format(_L("Keep %s"), scope_label(current)),
+         wxString::Format(_L("Edits will change the shared preset \"%s\" and every object that uses it. You will not be asked again "
+                             "for this preset in this chat; each change still shows in the preview before you apply it."),
+                          from_utf8(preset))},
+        {wxString::Format(_L("Switch to %s"), scope_label(request.scope)), wxString::Format(_L("Keep %s"), scope_label(current))},
         _L("The assistant is waiting for you to confirm or keep the edit scope."));
+    return true;
+}
+
+// ask_user: one decision as buttons, each option with what it gains and what it costs.
+bool AIPrintAssistantPanel::ask_user(const AI::ChatToolCall& call)
+{
+    const auto            question = AI::parse_user_question(call.arguments);
+    wxString              options;
+    std::vector<wxString> buttons;
+    for (size_t i = 0; i < question.options.size(); ++i) {
+        const auto& option = question.options[i];
+        const auto  letter = wxString(wxUniChar(int('A' + i)));
+        options += wxString::Format("- **%s. %s**\n", letter, from_utf8(option.label));
+        options += "  " + wxString::Format(_L("Gains: %s"), from_utf8(option.gain)) + "\n";
+        options += "  " + wxString::Format(_L("Costs: %s"), from_utf8(option.cost)) + "\n";
+        buttons.push_back(wxString::Format("%s. %s", letter, from_utf8(option.label)));
+    }
+    buttons.push_back(_L("Something else"));
+    Confirmation confirmation;
+    confirmation.call    = call;
+    confirmation.stopped = {{"status", "stopped"}, {"message", "The user stopped the assistant without choosing."}};
+    confirmation.answer  = [this, question](size_t choice, wxString& note) -> json {
+        if (choice >= question.options.size()) {
+            note = m_tool_summary = _L("You chose something else.");
+            return {{"status", "other"},
+                    {"message", "The user wants none of these options. Ask them in one short sentence what they would like instead."}};
+        }
+        const auto letter = wxString(wxUniChar(int('A' + choice)));
+        note = m_tool_summary = wxString::Format(_L("You chose %s. %s"), letter, from_utf8(question.options[choice].label));
+        return {{"status", "answered"}, {"choice", question.options[choice].label}, {"option", choice + 1}};
+    };
+    ask(std::move(confirmation), _L("Your decision"), {"**" + from_utf8(question.question) + "**", options}, buttons,
+        _L("The assistant is waiting for your decision."));
     return true;
 }
 
@@ -1655,8 +1710,8 @@ bool AIPrintAssistantPanel::request_defaults(const AI::ChatToolCall& call, const
     Confirmation confirmation;
     confirmation.call    = call;
     confirmation.stopped = {{"status", "stopped"}, {"message", "The user stopped the assistant without answering. No settings changed."}};
-    confirmation.answer  = [this, proposal, keys](bool accepted, wxString& note) -> json {
-        if (!accepted) {
+    confirmation.answer  = [this, proposal, keys](size_t choice, wxString& note) -> json {
+        if (choice != 0) {
             note           = _L("You kept the defaults.");
             m_tool_summary = _L("Kept the defaults; nothing was changed.");
             return {{"status", "declined"},
@@ -1672,7 +1727,7 @@ bool AIPrintAssistantPanel::request_defaults(const AI::ChatToolCall& call, const
     ask(std::move(confirmation), _L("Change settings that normally keep their defaults?"),
         {_L("The defaults of these settings already print well, so the assistant changes them only with your approval:"), changes,
          from_utf8(proposal.explanation)},
-        _L("Allow the change"), _L("Keep the defaults"), _L("The assistant is waiting for you to allow the change or keep the defaults."));
+        {_L("Allow the change"), _L("Keep the defaults")}, _L("The assistant is waiting for you to allow the change or keep the defaults."));
     return true;
 }
 
@@ -2040,7 +2095,7 @@ void AIPrintAssistantPanel::abandon_tools()
     }
     if (m_confirmation) {
         m_history.push_back(AI::chat_tool_result(m_provider, m_confirmation->call, m_confirmation->stopped, true));
-        for (auto* button : {m_confirmation->accept.get(), m_confirmation->decline.get()})
+        for (const auto& button : m_confirmation->buttons)
             if (button)
                 button->Disable();
         m_confirmation.reset();

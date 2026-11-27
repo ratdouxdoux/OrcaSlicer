@@ -65,9 +65,32 @@ json tool_definitions(Provider provider)
         "and Dismiss restores it. A change to a setting the catalog marks keep_default is shown to the user first and returns "
         "declined, with nothing changed, if they keep the default.",
         proposal_schema());
+    add("ask_user",
+        "Put one decision to the user as buttons instead of asking in prose: a question and two to four options, each with what "
+        "it gains and what it costs, the one you recommend first. The app waits for the answer. Returns answered with the "
+        "chosen label, other when the user wants none of them, or stopped. Use it whenever the user has to choose between "
+        "ways forward; do not use it for questions that need a typed answer.",
+        {{"type", "object"},
+         {"properties",
+          {{"question", {{"type", "string"}, {"maxLength", 300}, {"description", "The decision, in the user's language."}}},
+           {"options",
+            {{"type", "array"},
+             {"minItems", 2},
+             {"maxItems", 4},
+             {"items",
+              {{"type", "object"},
+               {"properties",
+                {{"label", {{"type", "string"}, {"maxLength", 40}, {"description", "A few words naming the option."}}},
+                 {"gain", {{"type", "string"}, {"maxLength", 200}, {"description", "What the user gets from it."}}},
+                 {"cost", {{"type", "string"}, {"maxLength", 200}, {"description", "What it costs or risks."}}}}},
+               {"required", {"label", "gain", "cost"}},
+               {"additionalProperties", false}}}}}}},
+         {"required", {"question", "options"}},
+         {"additionalProperties", false}});
     add("request_edit_scope",
         "Ask the user to switch the edit scope when a needed change belongs to another scope: object for overrides on individual "
-        "objects, or process or filament for the shared preset. The app shows your reason and waits for the user to confirm. "
+        "objects, or process or filament for the shared preset. Switching to object happens at once. A shared preset is confirmed "
+        "by the user the first time in a conversation, with your reason shown, and switches at once after that. "
         "Returns switched, declined or unchanged. After a switch, read get_print_context again; earlier context IDs are stale. "
         "Printer settings have no edit scope: the assistant never changes them.",
         {{"type", "object"},
@@ -253,7 +276,8 @@ std::string make_chat_request(Provider provider, const std::string& model, const
         "one, and if the user asks for one, say so first. "
         "One edit scope is active at a time; other scopes are read-only. When a needed change belongs to another scope (a shared "
         "process or filament preset setting, or an override on one object), call request_edit_scope with the target scope "
-        "and a one-sentence reason; the user confirms or declines in the app. After a switch, read get_print_context again before "
+        "and a one-sentence reason; the app asks the user when a shared preset is first edited. After a switch, read "
+        "get_print_context again before "
         "proposing. If they decline, keep the current scope and do not ask again for the same change. Global preset edits need no "
         "object; use their empty object_id. "
         "Never change printer (machine) settings: they are read-only in every scope. When a print needs one changed, name the "
@@ -285,6 +309,11 @@ std::string make_chat_request(Provider provider, const std::string& model, const
         "visual evidence; no other mesh or viewport capture is supplied. Do not claim verified print success or send a print job. "
         "For ambiguous failures ask follow-up questions. Do not expose private internal reasoning; explain your conclusions and actions "
         "briefly. "
+        "Write so the user finds the point at once. Start with what you did or found, in at most three short sentences. Then only "
+        "what they need: a problem that changes the outcome, a number they asked for. Leave out the list of changes, which the "
+        "app shows, and background they did not ask for. When they have to choose between ways forward, put that one decision "
+        "last and call ask_user with the options, what each gains and what each costs, the one you recommend first; ask "
+        "nothing else in that reply, and do not ask in prose. Offer the same options every time the same situation comes up. "
         "Reply in the language of the user's latest message, whatever language the app, the settings or the tool results are in. "
         "Keep setting keys, file names and G-code as they are written. Tool errors are written for you: do not quote them; say "
         "in the user's language what happened and what to do next. ";
@@ -352,6 +381,39 @@ std::string read_tool_object_id(const ChatToolCall& call)
     if (id.size() > 32 || (!id.empty() && id.find_first_not_of("0123456789") != std::string::npos))
         throw std::runtime_error("Invalid object_id. Read the current plate inventory again.");
     return id;
+}
+
+UserQuestion parse_user_question(const json& arguments)
+{
+    if (!arguments.is_object() || arguments.size() != 2 || !arguments.contains("question") || !arguments.contains("options"))
+        throw std::runtime_error("ask_user takes a question and options.");
+    // Every text is shown on the card as one line.
+    auto line = [](const json& value, size_t limit, const char* what) {
+        if (!value.is_string())
+            throw std::runtime_error(std::string("ask_user: ") + what + " must be text.");
+        std::string text;
+        for (char ch : value.get<std::string>())
+            text += (unsigned char) ch < 0x20 ? ' ' : ch;
+        text.erase(0, text.find_first_not_of(' '));
+        text.erase(text.find_last_not_of(' ') + 1);
+        if (text.empty() || text.size() > limit)
+            throw std::runtime_error(std::string("ask_user: ") + what + " is empty or too long.");
+        return text;
+    };
+    UserQuestion request;
+    request.question    = line(arguments["question"], 600, "the question");
+    const auto& options = arguments["options"];
+    if (!options.is_array() || options.size() < 2 || options.size() > 4)
+        throw std::runtime_error("ask_user needs two to four options.");
+    for (const auto& option : options) {
+        if (!option.is_object() || option.size() != 3 || !option.contains("label") || !option.contains("gain") || !option.contains("cost"))
+            throw std::runtime_error("Each ask_user option has a label, a gain and a cost.");
+        UserOption item{line(option["label"], 80, "a label"), line(option["gain"], 400, "a gain"), line(option["cost"], 400, "a cost")};
+        if (std::any_of(request.options.begin(), request.options.end(), [&](const UserOption& other) { return other.label == item.label; }))
+            throw std::runtime_error("ask_user options need different labels.");
+        request.options.push_back(std::move(item));
+    }
+    return request;
 }
 
 ScopeRequest parse_scope_request(const json& arguments)

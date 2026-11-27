@@ -130,6 +130,59 @@ TEST_CASE("Assistant never edits printer settings", "[AIPrintAssistant][fast]")
     }
 }
 
+TEST_CASE("Assistant puts decisions to the user as options", "[AIPrintAssistant][fast]")
+{
+    const json arguments = {{"question", "Supports would touch the curved face.\nHow should it print?"},
+                            {"options",
+                             {{{"label", "Keep the orientation"}, {"gain", "No change to strength or time."}, {"cost", "Marks on the curved face."}},
+                              {{"label", "  Turn it over "}, {"gain", "The curved face stays clean."}, {"cost", "The flat face gets the marks."}}}}};
+    const auto question = AI::parse_user_question(arguments);
+    // Shown on the card as single lines.
+    CHECK(question.question == "Supports would touch the curved face. How should it print?");
+    REQUIRE(question.options.size() == 2);
+    CHECK(question.options[1].label == "Turn it over");
+    CHECK(question.options[0].cost == "Marks on the curved face.");
+
+    auto broken = [&](const std::function<void(json&)>& change) {
+        json copy = arguments;
+        change(copy);
+        return copy;
+    };
+    CHECK_THROWS(AI::parse_user_question(json::array()));
+    CHECK_THROWS(AI::parse_user_question(broken([](json& a) { a.erase("question"); })));
+    CHECK_THROWS(AI::parse_user_question(broken([](json& a) { a["question"] = " \n "; })));
+    CHECK_THROWS(AI::parse_user_question(broken([](json& a) { a["options"].erase(1); })));
+    CHECK_THROWS(AI::parse_user_question(broken([](json& a) {
+        for (int i = 0; i < 3; ++i)
+            a["options"].push_back({{"label", std::to_string(i)}, {"gain", "g"}, {"cost", "c"}});
+    })));
+    CHECK_THROWS(AI::parse_user_question(broken([](json& a) { a["options"][1]["label"] = "Keep the orientation"; })));
+    CHECK_THROWS(AI::parse_user_question(broken([](json& a) { a["options"][0].erase("cost"); })));
+    CHECK_THROWS(AI::parse_user_question(broken([](json& a) { a["options"][0]["note"] = "x"; })));
+    CHECK_THROWS(AI::parse_user_question(broken([](json& a) { a["default"] = 1; })));
+
+    for (const auto provider : {AI::Provider::OpenRouter, AI::Provider::Anthropic}) {
+        const auto request = json::parse(AI::make_chat_request(provider, AI::provider_info(provider).default_model,
+                                                               json::array({AI::chat_user_message(provider, "Help")})));
+        size_t found = 0;
+        for (const auto& tool : request["tools"]) {
+            const auto& definition = AI::uses_chat_completions(provider) ? tool["function"] : tool;
+            if (definition["name"] != "ask_user")
+                continue;
+            ++found;
+            const auto& schema = AI::uses_chat_completions(provider) ? definition["parameters"] : definition["input_schema"];
+            CHECK(schema["required"] == json({"question", "options"}));
+            CHECK(schema["properties"]["options"]["minItems"] == 2);
+            CHECK(schema["properties"]["options"]["maxItems"] == 4);
+            CHECK(schema["properties"]["options"]["items"]["required"] == json({"label", "gain", "cost"}));
+        }
+        CHECK(found == 1);
+        const std::string system = AI::uses_chat_completions(provider) ? request["messages"][0]["content"].get<std::string>() :
+                                                                         request["system"][0]["text"].get<std::string>();
+        CHECK(system.find("call ask_user with the options") != std::string::npos);
+    }
+}
+
 TEST_CASE("Assistant changes keep-default settings only with the user's confirmation", "[AIPrintAssistant][fast]")
 {
     Fixture fixture;
@@ -653,7 +706,7 @@ TEST_CASE("Assistant chat requests retain conversation and images without exposi
         const auto request = json::parse(body);
         CHECK(body.find("secret-sentinel") == std::string::npos);
         CHECK(request["stream"] == true);
-        CHECK(request["tools"].size() == 14);
+        CHECK(request["tools"].size() == 15);
         CHECK(request["messages"].back()["content"][0]["text"] == "On the top surface.");
         CHECK(body.find("Where do they appear?") != std::string::npos);
         CHECK_FALSE(request.contains("response_format"));
@@ -874,7 +927,7 @@ TEST_CASE("Assistant BigModel routes use GLM requests without OpenRouter paramet
             CHECK_FALSE(request.contains("system"));
             CHECK_FALSE(request.contains("output_config"));
             CHECK_FALSE(request.contains("response_format"));
-            REQUIRE(request["tools"].size() == 14);
+            REQUIRE(request["tools"].size() == 15);
             for (const auto& tool : request["tools"]) {
                 CHECK(tool["type"] == "function");
                 CHECK(tool["function"]["parameters"].is_object());
@@ -928,7 +981,7 @@ TEST_CASE("Assistant company gateway speaks each model's own dialect over one en
     CHECK(request["stream"] == true);
     CHECK(request["tool_choice"] == "auto");
     CHECK(request["max_tokens"] == 64000);
-    CHECK(request["tools"].size() == 14);
+    CHECK(request["tools"].size() == 15);
     for (const char* absent : {"provider", "system", "cache_control", "response_format"}) {
         INFO(absent);
         CHECK_FALSE(request.contains(absent));

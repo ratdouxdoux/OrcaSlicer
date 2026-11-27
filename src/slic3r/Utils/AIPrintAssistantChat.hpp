@@ -38,6 +38,19 @@ struct ScopeRequest
 };
 ScopeRequest parse_scope_request(const nlohmann::json& arguments);
 
+// ask_user: one decision put to the user as buttons.
+struct UserOption
+{
+    std::string label, gain, cost;
+};
+struct UserQuestion
+{
+    std::string             question;
+    std::vector<UserOption> options; // two to four
+};
+// Throws unless the arguments are a question with two to four distinct options.
+UserQuestion parse_user_question(const nlohmann::json& arguments);
+
 // A streamed reply wraps every token in its own event of up to about 250 bytes,
 // so a 64,000-token reply with its reasoning needs about 16 MB.
 inline constexpr size_t MAX_CHAT_RESPONSE_BYTES = 32 * 1024 * 1024;

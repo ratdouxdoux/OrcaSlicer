@@ -32,7 +32,8 @@ The model can call fourteen local tools:
 | `slice_plate` | Slices the active plate through the native Slice plate action, waits, and returns the outcome with native warnings, or the error that blocked it |
 | `search_knowledge` | Searches the bundled knowledge base (Snapmaker wiki summaries and curated print-failure, setting and material guidance), defaulting to the active printer |
 | `propose_settings` | Validates settings and updates the cumulative live preview |
-| `request_edit_scope` | Asks the user to switch the settings edit scope; the scope changes only after they confirm |
+| `request_edit_scope` | Switches the settings edit scope. Switching to **Object** happens at once, because it touches one object and nothing shared. A shared preset is confirmed by the user the first time it is edited in a conversation and switches at once after that; every switch leaves a line in the transcript |
+| `ask_user` | Puts one decision to the user as buttons: a question and two to four options, each with what it gains and what it costs, plus **Something else**. Returns the chosen option |
 | `get_model_context` | Reads objects, parts, instances, bounds, selection, active plate geometry, text and physical/mixed filament IDs |
 | `list_model_tools` | Returns operation schemas and availability of the native editors |
 | `propose_model_operation` | Updates the cumulative model/color preview, or offers a native-editor handoff |
@@ -60,6 +61,10 @@ The Snapmaker AI Gateway is one OpenAI-compatible endpoint, `http://ai-gateway.s
 - **Network:** the host resolves only inside the company network. On the VPN, switch to the office network or set the DNS server to `172.17.100.43`. A failed connection says so in the chat.
 - **Transport:** the gateway is published over plain HTTP, so the key and the conversation are not encrypted on the company network.
 - **Dialect:** the gateway relays to DeepSeek and BigModel, whose thinking parameters differ, so requests follow the model name: `deepseek*` models get DeepSeek's `thinking`, `glm*` models get BigModel's `thinking` with preserved reasoning and streamed tool arguments, and any other model gets a plain chat-completions request. Reasoning returned as `reasoning_content` is sent back on later rounds, as for the direct providers.
+
+## Replies and decisions
+
+The experts found replies hard to scan and choices easy to miss. The prompt asks for the result first in at most three sentences, then only what the user needs, without repeating the list of changes that the app's card already shows. A choice between ways forward goes last, as one `ask_user` call: the card shows the question, each option with **Gains** and **Costs**, and a button per option, the recommended one first. The same confirmation card serves the scope and keep-default questions. The model is told to offer the same options whenever the same situation comes up; nothing enforces that.
 
 ## Protected settings
 

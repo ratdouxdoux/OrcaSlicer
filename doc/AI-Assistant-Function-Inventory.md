@@ -133,7 +133,8 @@ The complete top-level tool interface is:
 | `get_model_features` | Feature detection before slicing; feature IDs for M20 |
 | `generate_model` | Build a new model, or rebuild a generated one, from OpenSCAD code |
 | `get_model_source` | Read a generated model's OpenSCAD code |
-| `request_edit_scope` | Ask the user to switch the settings edit scope |
+| `request_edit_scope` | Switch the settings edit scope; a shared preset is confirmed once per conversation, object scope never |
+| `ask_user` | Put one decision to the user as option buttons with gains and costs |
 | `get_print_context` | C01–C05 |
 | `search_settings` | C05 |
 | `propose_settings` | C06–C08 through the preview workflow |
