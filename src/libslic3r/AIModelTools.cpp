@@ -164,6 +164,11 @@ json model_tool_catalog()
          {"drop_to_bed", boolean}},
         {"mode", "value"});
     add("drop_to_bed", "Place the object's instances on the bed.", json::object());
+    add("reset_layer_heights",
+        "Remove the object's variable layer height profile, so it prints at the uniform layer height of its settings again. "
+        "get_model_context marks such objects with variable_layer_height. Use it when the slicer cannot slice a plate because "
+        "its objects have different layer heights.",
+        json::object());
     add("add_primitive",
         "Create a new object with empty object_id, or add a part/negative/modifier to an existing object_id. Size is XYZ in mm. "
         "Omit position_mm to centre a new object on the active plate with its bottom on the bed; an added part defaults to its parent "
@@ -392,6 +397,9 @@ ModelToolContext capture_model_tool_context(const Model&                    mode
                            {"size_mm", vec(box.size())},
                            {"volumes", volumes},
                            {"instances", instances}});
+        // Objects whose layers differ from the rest of the plate block a prime tower.
+        if (!object->layer_height_profile.empty())
+            objects.back()["variable_layer_height"] = true;
     }
     json filament_data = json::array();
     for (size_t i = 0; i < colors.size(); ++i)
@@ -750,7 +758,12 @@ PreparedModelEdit prepare_model_edit(const Model&                    original,
             object.ensure_on_bed();
     } else if (action == "drop_to_bed")
         object.ensure_on_bed();
-    else if (action == "rename") {
+    else if (action == "reset_layer_heights") {
+        if (object.layer_height_profile.empty())
+            throw std::runtime_error("This object has no variable layer height.");
+        object.layer_height_profile.clear();
+        edit.result["variable_layer_height"] = false;
+    } else if (action == "rename") {
         if (p.at("name").get<std::string>().empty())
             throw std::runtime_error("The name cannot be empty.");
         if (operation.volume_id.empty())

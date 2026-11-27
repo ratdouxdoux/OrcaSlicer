@@ -203,6 +203,23 @@ TEST_CASE("Assistant transforms preserve the source and use world-space centres"
     CHECK_THROWS(f.prepare("transform", {{"mode", "move"}, {"value", {1, 0, 0}}}));
 }
 
+TEST_CASE("Assistant resets an object's variable layer height", "[AIPrintAssistant][fast]")
+{
+    ModelFixture f;
+    auto         objects = [&] { return AI::capture_model_tool_context(f.model, {}, f.colors, f.mixes).data["objects"]; };
+    CHECK_FALSE(objects()[0].contains("variable_layer_height"));
+    CHECK_THROWS(f.prepare("reset_layer_heights", json::object()));
+
+    f.cube->layer_height_profile.set(std::vector<coordf_t>{0., 0.2, 13.5, 0.1, 27., 0.2});
+    CHECK(objects()[0]["variable_layer_height"] == true);
+    const auto edit = f.prepare("reset_layer_heights", json::object());
+    CHECK(edit.model.objects[0]->layer_height_profile.empty());
+    CHECK(edit.result["variable_layer_height"] == false);
+    // The source keeps its profile until the edit is committed.
+    CHECK_FALSE(f.cube->layer_height_profile.empty());
+    CHECK_FALSE(AI::capture_model_tool_context(edit.model, {}, f.colors, f.mixes).data["objects"][0].contains("variable_layer_height"));
+}
+
 TEST_CASE("Assistant creates editable hello text centred on each cube face", "[AIPrintAssistant][fast]")
 {
     ModelFixture f;

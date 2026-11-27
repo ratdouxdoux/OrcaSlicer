@@ -85,6 +85,7 @@ wxString model_action_label(const std::string& action)
                                                            {"assign_filament", _L("Assign filament")},
                                                            {"transform", _L("Transform model")},
                                                            {"drop_to_bed", _L("Drop to bed")},
+                                                           {"reset_layer_heights", _L("Reset variable layer height")},
                                                            {"duplicate", _L("Duplicate")},
                                                            {"delete", _L("Delete")},
                                                            {"rename", _L("Rename")},

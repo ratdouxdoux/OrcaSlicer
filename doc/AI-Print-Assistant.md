@@ -75,6 +75,10 @@ Only the name of the system preset is given; user preset names stay local. The p
 
 The experts tried several models and never got a feature modifier. The prompt now states the rule: a change wanted for one feature that would otherwise alter the whole object goes into a modifier; a setting the slicer already applies only at the feature (overhang speeds, bridge speed and flow, gap fill, small-perimeter speed) is changed on the object, because a modifier adds nothing there. The model is told to say which it did and why. This was not tried against a live model.
 
+## Variable layer height
+
+`reset_layer_heights` removes an object's variable layer height profile inside the normal preview, so Dismiss restores it; `get_model_context` marks such objects with `variable_layer_height`. When a plate cannot be sliced because its objects' layer heights differ, the prompt has the model offer exactly two options through `ask_user`: reset the profile, or keep it and let the user move the object to its own plate, which the assistant cannot do.
+
 ## Replies and decisions
 
 The experts found replies hard to scan and choices easy to miss. The prompt asks for the result first in at most three sentences, then only what the user needs, without repeating the list of changes that the app's card already shows. A choice between ways forward goes last, as one `ask_user` call: the card shows the question, each option with **Gains** and **Costs**, and a button per option, the recommended one first. The same confirmation card serves the scope and keep-default questions. The model is told to offer the same options whenever the same situation comes up; nothing enforces that.

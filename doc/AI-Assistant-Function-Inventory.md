@@ -33,12 +33,13 @@ Saving or exporting a project while a live preview is pending can include those 
 
 ### Automatic model operations
 
-The following 19 operations are exposed through `propose_model_operation` and can update the cumulative preview after validation. Work occurs on the current project, using stable IDs and fresh context.
+The following 20 operations are exposed through `propose_model_operation` and can update the cumulative preview after validation. Work occurs on the current project, using stable IDs and fresh context.
 
 | ID | Operation | Offered behavior and boundary |
 | --- | --- | --- |
 | M01 | `transform` | Move, rotate, scale, resize to XYZ dimensions or mirror an object instance or part. Uses mm/degrees and the target centre; an explicit instance can be targeted. |
 | M02 | `drop_to_bed` | Place the object's instances on the build surface. |
+| M02a | `reset_layer_heights` | Remove the object's variable layer height profile, inside the preview. Refused when the object has none. |
 | M03 | `add_primitive` | Create cube, cylinder, sphere, cone, torus or wedge geometry. Create a standalone solid object or add a solid, negative, modifier, support blocker or support enforcer to an existing object. New standalone shapes default to the active plate centre with their bottom on the bed; an explicit position denotes the world-space centre. |
 | M04 | `add_text` | Add editable native raised or engraved text to a flat axis-facing surface. Supports face, size, depth, bold style, offset and rotation. Curved placement requires the native editor. |
 | M05 | `edit_text` | Replace an existing native text part and place it on the specified face. It is not a general converter for arbitrary imported lettering meshes. |
