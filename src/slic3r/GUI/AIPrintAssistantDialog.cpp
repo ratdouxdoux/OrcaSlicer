@@ -354,6 +354,8 @@ private:
     bool                              m_jump_to_end    = false; // The next layout scrolls to the newest message, wherever the view is.
     // Shared presets the user agreed to edit in this conversation: scope and preset name.
     std::set<std::pair<AI::Scope, std::string>> m_agreed_presets;
+    // What the assistant changed in this conversation, for the developer tools' export.
+    json m_change_record = json::array();
     json                              m_last_tool_result;
     wxPoint                           m_resize_start;
     int                               m_resize_width   = 0;
@@ -435,6 +437,9 @@ private:
     void          refresh_config_ui(ModelObject& object);
     void          export_context();
     void          import_proposal();
+    void          record_change(json entry);
+    void          mark_change_record(const char* outcome);
+    void          export_change_record();
 };
 
 void AIPrintAssistantPanel::style_window(wxWindow* window, const wxColour& background, const wxColour& foreground)
@@ -1026,8 +1031,10 @@ void AIPrintAssistantPanel::settings()
     auto* tool_buttons  = new wxBoxSizer(wxHORIZONTAL);
     auto* export_button = assistant_button(tools, _L("Export context"));
     auto* import_button = assistant_button(tools, _L("Load proposal"));
+    auto* record_button = assistant_button(tools, _L("Save change record"));
     tool_buttons->Add(export_button, 0, wxRIGHT, FromDIP(8));
-    tool_buttons->Add(import_button);
+    tool_buttons->Add(import_button, 0, wxRIGHT, FromDIP(8));
+    tool_buttons->Add(record_button);
     tools->SetSizer(tool_buttons);
     tools->Hide();
     root->Add(advanced, 0, wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(16));
@@ -1044,6 +1051,10 @@ void AIPrintAssistantPanel::settings()
     import_button->Bind(wxEVT_BUTTON, [this, &dialog](wxCommandEvent&) {
         dialog.EndModal(wxID_CANCEL);
         CallAfter([this] { import_proposal(); });
+    });
+    record_button->Bind(wxEVT_BUTTON, [this, &dialog](wxCommandEvent&) {
+        dialog.EndModal(wxID_CANCEL);
+        CallAfter([this] { export_change_record(); });
     });
     root->AddStretchSpacer();
     auto* actions = new wxBoxSizer(wxHORIZONTAL);
@@ -1149,6 +1160,7 @@ void AIPrintAssistantPanel::new_chat()
     m_texts.clear();
     m_generated.clear();
     m_agreed_presets.clear();
+    m_change_record = json::array();
     m_messages->Clear(true);
     m_history = json::array();
     m_images.clear();
@@ -2227,6 +2239,7 @@ void AIPrintAssistantPanel::accept_preview()
             return;
         m_preview->accept(ai_model_context(*m_plater, false).id);
         update_preview();
+        mark_change_record("applied");
         m_status->SetLabel(_L("Changes applied."));
         add_message(_L("Changes applied"), _L("Kept all preview changes. Slice to inspect the print result."));
         m_history.push_back(AI::chat_user_message(m_provider, "[Application event] The user applied the complete live preview. "
@@ -2280,6 +2293,7 @@ bool AIPrintAssistantPanel::restore_preview(bool notify)
         m_preview.reset();
         invalidate_proposal();
         update_preview();
+        mark_change_record(pending ? "dismissed" : "reverted");
         m_status->SetLabel(pending ? _L("Preview dismissed.") : _L("Changes reverted."));
         if (notify) {
             add_message(pending ? _L("Preview dismissed") : _L("Changes reverted"),
@@ -2329,6 +2343,21 @@ void AIPrintAssistantPanel::display_proposal(AI::Proposal proposal, const t_conf
     }
     if (context.scope != AI::Scope::Object)
         m_tool_summary += "\n\n" + _L("This preview affects the edited preset and objects that use it.");
+    json changes = json::array();
+    for (const auto& key : transaction.changed_keys) {
+        json change = {{"key", key}, {"before", AI::setting_value(context.effective, key)}, {"after", AI::setting_value(proposal.changes, key)}};
+        if (const auto note = proposal.notes.find(key); note != proposal.notes.end())
+            change.update({{"why", note->second.why},
+                           {"basis", note->second.basis},
+                           {"reference", note->second.reference},
+                           {"impact", note->second.impact}});
+        changes.push_back(std::move(change));
+    }
+    record_change({{"kind", "settings"},
+                   {"scope", AI::scope_name(context.scope)},
+                   {"object", object ? object->name : std::string()},
+                   {"explanation", proposal.explanation},
+                   {"changes", std::move(changes)}});
     // The same changes where the user sees them without opening the activity:
     // values, the reason for each and what the setting does.
     auto* card = add_card(_L("Settings changed in the preview"));
@@ -2418,6 +2447,7 @@ void AIPrintAssistantPanel::display_model_operation(AI::ModelOperation operation
             ai_commit_model_edit(*m_plater, std::move(*prepared), "Preview assistant model changes");
         }
         record_preview();
+        record_change({{"kind", "model"}, {"operation", operation.operation}, {"parameters", operation.parameters}});
         m_last_tool_result["operation_result"] = details;
         m_tool_summary                         = description + "\n\n" + _L("Visible in the live preview.");
     } else {
@@ -2701,6 +2731,44 @@ void AIPrintAssistantPanel::commit(ModelObject& object, DynamicPrintConfig confi
         object.config.assign_config(before);
         refresh_config_ui(object);
         throw;
+    }
+}
+
+// Every change the assistant previewed in this conversation is kept in memory
+// with its values and reasons, so a run can be compared with another run or
+// with an expert's settings. It leaves the application only through this export.
+void AIPrintAssistantPanel::record_change(json entry)
+{
+    entry["time"]     = to_utf8(wxDateTime::Now().FormatISOCombined());
+    entry["provider"] = AI::provider_id(m_provider);
+    entry["model"]    = m_model;
+    entry["outcome"]  = "previewed";
+    m_change_record.push_back(std::move(entry));
+}
+
+void AIPrintAssistantPanel::mark_change_record(const char* outcome)
+{
+    for (auto& entry : m_change_record)
+        if (entry["outcome"] == "previewed" || (std::string(outcome) == "reverted" && entry["outcome"] == "applied"))
+            entry["outcome"] = outcome;
+}
+
+void AIPrintAssistantPanel::export_change_record()
+{
+    try {
+        if (m_change_record.empty())
+            throw std::runtime_error("The assistant has not changed anything in this chat yet.");
+        wxFileDialog dialog(this, _L("Save the assistant's change record"), wxEmptyString, "assistant-changes.json",
+                            "JSON files (*.json)|*.json", wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
+        if (dialog.ShowModal() != wxID_OK)
+            return;
+        const auto text = json({{"schema_version", 1}, {"changes", m_change_record}}).dump(2);
+        wxFile     file(dialog.GetPath(), wxFile::write);
+        if (!file.IsOpened() || file.Write(text.data(), text.size()) != text.size())
+            throw std::runtime_error("Could not write the change record.");
+        m_status->SetLabel(_L("Change record saved."));
+    } catch (const std::exception& error) {
+        show_error(error);
     }
 }
 

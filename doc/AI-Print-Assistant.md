@@ -96,6 +96,10 @@ A change that cites a feature is refused unless `get_model_features` has reporte
 
 Each preview adds a **Settings changed in the preview** card to the transcript with, per setting, the old and new value, the reason, the expected effect and the slicer's own description of the setting, in the application's language. The impact is the model's expectation, not a measurement.
 
+## Change record
+
+To compare one run with another, or with an expert's settings, the panel keeps every change it previewed in the conversation: for settings the scope, the object's name, each key with its old and new value and the reason fields; for model edits the operation and its parameters; and for both the time, provider, model and whether the preview was applied, dismissed or reverted. **Settings > Developer tools > Save change record** writes it to a JSON file of the user's choosing. Nothing is written or sent otherwise, and the record is dropped with **New chat**. It replaces neither test prints nor a scripted evaluation, which is not built.
+
 ## Protected settings
 
 Two rules from Snapmaker's print experts limit what the assistant may change. Both are enforced in the application, not only stated in the prompt.
