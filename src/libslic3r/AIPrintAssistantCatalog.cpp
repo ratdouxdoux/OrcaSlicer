@@ -152,7 +152,8 @@ bool setting_in_scope(const std::string& key, Scope scope)
 const std::vector<std::string>& keep_default_settings()
 {
     // Snapmaker's expert list of process settings that print well at their
-    // defaults (see the u1x-keep-default-process-settings knowledge entry).
+    // defaults (see the u1x-keep-default-process-settings knowledge entry), and
+    // the wall order, which the v0.7 test review found changed for no gain.
     static const std::vector<std::string> keys = {"seam_slope_type",
                                                   "precise_outer_wall",
                                                   "precise_z_height",
@@ -170,7 +171,8 @@ const std::vector<std::string>& keep_default_settings()
                                                   "wipe_tower_no_sparse_layers",
                                                   "wipe_tower_wall_gap",
                                                   "single_extruder_multi_material_priming",
-                                                  "ooze_prevention"};
+                                                  "ooze_prevention",
+                                                  "wall_sequence"};
     return keys;
 }
 

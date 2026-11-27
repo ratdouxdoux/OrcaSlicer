@@ -67,7 +67,7 @@ Two rules from Snapmaker's print experts limit what the assistant may change. Bo
 
 **Printer settings are never changed.** No settings context is captured in the printer scope, `request_edit_scope` refuses it, and a printer key in a proposal is rejected in every other scope. Printer settings stay visible to the assistant as read-only values, so it can name the setting and value for the user to change in the printer preset.
 
-**Eighteen process settings keep their defaults unless the user approves.** Their defaults already print well, so the assistant is told not to touch them when tuning a print. The settings catalog marks each with `keep_default`, and `get_print_context`, which omits the catalog, lists them as `keep_default_settings`. When a proposal would change one, the chat shows a card with the setting, its current and proposed value and the assistant's explanation, and waits:
+**Nineteen process settings keep their defaults unless the user approves.** Eighteen come from the print experts' list and one, the wall order, from their review of v0.7. Their defaults already print well, so the assistant is told not to touch them when tuning a print. The settings catalog marks each with `keep_default`, and `get_print_context`, which omits the catalog, lists them as `keep_default_settings`. When a proposal would change one, the chat shows a card with the setting, its current and proposed value and the assistant's explanation, and waits:
 
 - **Allow the change** applies the whole proposal to the live preview as usual.
 - **Keep the defaults** applies nothing from that proposal. The assistant is told to propose the other changes again without those settings.
@@ -77,7 +77,7 @@ Each proposal that touches one asks again. Modifiers cannot carry these settings
 | Area | Settings |
 | --- | --- |
 | Seam and precision | `seam_slope_type`, `precise_outer_wall`, `precise_z_height`, `hole_to_polyhole` |
-| Walls, surfaces and bridges | `small_area_infill_flow_compensation`, `enable_extra_bridge_layer`, `counterbore_hole_bridging` |
+| Walls, surfaces and bridges | `small_area_infill_flow_compensation`, `enable_extra_bridge_layer`, `counterbore_hole_bridging`, `wall_sequence` |
 | Overhangs | `detect_overhang_wall`, `make_overhang_printable`, `extra_perimeters_on_overhangs` |
 | Strength | `detect_narrow_internal_solid_infill`, `ensure_vertical_shell_thickness` |
 | Speed | `accel_to_decel_enable`, `max_volumetric_extrusion_rate_slope` |

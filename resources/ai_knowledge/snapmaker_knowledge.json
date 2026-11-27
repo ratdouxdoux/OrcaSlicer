@@ -41054,7 +41054,7 @@
     "wipe tower",
     "printer settings"
    ],
-   "summary" : "Snapmaker's print experts list 18 process settings whose default values already give good results on the U1. The assistant should not change them lightly: leave them alone when tuning print quality, and change one only if the user specifically wants that setting changed. Machine (printer) settings are never changed by the assistant. Each setting's default on the U1 profiles is listed below.",
+   "summary" : "Snapmaker's print experts list 18 process settings whose default values already give good results on the U1. The assistant should not change them lightly: leave them alone when tuning print quality, and change one only if the user specifically wants that setting changed. Machine (printer) settings are never changed by the assistant. Each setting's default on the U1 profiles is listed below. A nineteenth setting, the wall printing order, was added after the experts' review of the V0.7 assistant.",
    "settings" : [
     {
      "key" : "seam_slope_type",
@@ -41127,6 +41127,10 @@
     {
      "key" : "ooze_prevention",
      "advice" : "Ooze prevention. Leave at its U1 default, on."
+    },
+    {
+     "key" : "wall_sequence",
+     "advice" : "Walls printing order. Leave at its default, inner/outer. Added after the V0.7 assistant test review, where changing it on a hinge made the print longer for no gain."
     }
    ],
    "facts" : [

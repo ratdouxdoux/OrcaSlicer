@@ -132,8 +132,9 @@ TEST_CASE("Assistant never edits printer settings", "[AIPrintAssistant][fast]")
 TEST_CASE("Assistant changes keep-default settings only with the user's confirmation", "[AIPrintAssistant][fast]")
 {
     Fixture fixture;
-    // The expert list: every key is a process setting the catalog offers.
-    CHECK(AI::keep_default_settings().size() == 18);
+    // The expert list and the wall order: every key is a process setting the catalog offers.
+    CHECK(AI::keep_default_settings().size() == 19);
+    CHECK(AI::keep_default_setting("wall_sequence"));
     for (const auto& key : AI::keep_default_settings()) {
         INFO(key);
         CHECK(AI::setting_in_scope(key, AI::Scope::Process));
