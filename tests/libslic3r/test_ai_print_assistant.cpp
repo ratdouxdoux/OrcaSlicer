@@ -126,6 +126,7 @@ TEST_CASE("Assistant never edits printer settings", "[AIPrintAssistant][fast]")
         CHECK(system.find("advice.supports.needed") != std::string::npos);
         CHECK(system.find("advice.supports.block_inside") != std::string::npos);
         CHECK(system.find("advice.brim.decision") != std::string::npos);
+        CHECK(system.find("Reply in the language of the user's latest message") != std::string::npos);
     }
 }
 

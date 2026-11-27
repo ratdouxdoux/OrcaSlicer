@@ -284,7 +284,10 @@ std::string make_chat_request(Provider provider, const std::string& model, const
         "not an identified object's full path. Only attached images and generate_model's rendered view of its own result provide "
         "visual evidence; no other mesh or viewport capture is supplied. Do not claim verified print success or send a print job. "
         "For ambiguous failures ask follow-up questions. Do not expose private internal reasoning; explain your conclusions and actions "
-        "briefly. ";
+        "briefly. "
+        "Reply in the language of the user's latest message, whatever language the app, the settings or the tool results are in. "
+        "Keep setting keys, file names and G-code as they are written. Tool errors are written for you: do not quote them; say "
+        "in the user's language what happened and what to do next. ";
     json messages = history;
     // Every provider's default model reasons by default, and reasoning shares this
     // per-response limit with the reply. Replies stream, so a high cap costs nothing
