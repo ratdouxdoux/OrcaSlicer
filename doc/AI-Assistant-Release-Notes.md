@@ -4,6 +4,51 @@ Portable Windows builds of Snapmaker Orca with the AI assistant, from the `featu
 
 For how to use the assistant, see the [product guide](AI-Assistant-Product-Guide.md) and the [sidebar reference](AI-Print-Assistant.md).
 
+## v0.9 — 29 November 2026
+
+`Snapmaker_Orca_Windows_v0.9_portable.zip`, 231.2 MB. Commit `6bc417d41d` on `feature/ai-print-assistant-v2`. Changes since v0.8.
+
+### The assistant shows you where things are
+
+- Ask where a setting or tool is, how to do something by hand, or for a guide, and the assistant answers with a **Step by step** card: one step per setting, tool, tab or part of the sidebar, each with a **Show** button. The first step is shown straight away.
+- **Show** opens the right page and points at the thing itself. A setting's line glows in the accent colour, slowly brighter and fainter for a few seconds. Anything else gets a soft glow laid over it: a tool's icon in the 3D view, the Prepare or Preview tab, the printer, filament or process preset, the object list, the Slice button. Clicks go straight through the glow.
+- An arrow flies from the button you pressed to what it shows, once, along a slightly different curve each time.
+- Every setting on a settings card has a small crosshair button that shows where that setting is, in the object's own settings when the change was made there. Settings named on a decision's option get a button each.
+- A reply can name a setting, tool, tab or place as a link that shows where it is.
+- The Color Mixing section and its **+** button, **Color Mixing Match** and **Flushing volumes** can be shown. Something the assistant has no way to point at is written as a plain step without a button, instead of pointing at whatever is beside it.
+
+### Clearer cards
+
+- One settings card per turn and per object or preset, with the net changes: each setting's name, the old value, the new value, why it changed and what it should do. Values read as in the settings tabs: On and Off, the name of a choice, a number with its unit. The key, what the reason rests on and the slicer's own description are behind a **+** line. Changes the assistant made and undid in the same turn are listed as "Tried and put back".
+- Decision cards: each option is a box you select, and nothing is answered until you press **Confirm**. The recommended option starts selected. **Something else** tells the assistant none of them fits.
+- When the options are about surfaces of the model, such as where support marks may go, each surface is marked on the model in that option's colour, and selecting an option turns the view to its surface.
+- After a turn that sliced the plate twice, a cost card compares the start and the end: print time, filament and printed height. **All the numbers** has the exact figures.
+
+### Costs are measured, not guessed
+
+- Each slice summary has the printed height and the filament volume, and a new slice is compared with the earlier ones. When the printed height drops, meaning part of the model is no longer printed, the assistant is told.
+- The assistant slices before it turns supports on or adds modifiers when the plate has no current slice, slices again afterwards, and gives the time before and after instead of calling a cost small or large. Before, it called supports that added 3 h 08 min "a little extra time".
+
+### Supports and modifiers
+
+- Support blockers cover the whole underside that supports would hold up. Tree supports could still reach a spot just outside the blocker, such as the Stanford Bunny's ear.
+- Feature modifiers can cover several features, or every feature of a kind, and are fitted to the solid they hold, so they no longer leave hairline strips or add walls inside the part without need.
+- Fixed a slicing failure on some gap-fill outlines: "Voronoi cell source index is out of range".
+- Two new knowledge entries: what a modifier does to walls, and thin-wall detection with classic walls.
+
+### Other changes
+
+- All the panel's new text is translated into Simplified Chinese.
+- For developers: `scripts/ai_assistant` runs scripted conversations with the panel in a window of its own, from prompts or replayed tool calls, and saves a record and pictures of each run.
+
+### Known limits
+
+- Dismiss and New chat remove the whole preview, blockers included. But if the app is closed by force while a preview is pending and you answer **Restore** at the next start, the preview's edits come back as ordinary parts and settings that Dismiss no longer knows about. Delete them in the object list, or answer No to Restore.
+- The glow and the arrow have not been checked in the light theme, and nobody has watched the arrow in flight on screen yet: it was checked in recorded runs and still pictures.
+- The assistant cannot point at the settings search box, menu items, the dialogs that buttons open, or anything inside a tool's own panel once the tool is open.
+- Whether the model picks the new Color Mixing targets on its own has not been tried with a live provider.
+- The Chinese translations have had no native review.
+
 ## v0.5 — 3 November 2026
 
 `Snapmaker_Orca_Windows_v0.5_portable.zip`, 230.8 MB. Commit `6f80dc61ca`.
