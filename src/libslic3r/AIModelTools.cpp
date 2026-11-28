@@ -220,19 +220,29 @@ json model_tool_catalog()
                            {"description", "Setting key: value pairs, typed as search_settings shows them. Only per-region settings "
                                            "(walls, infill, speeds, ...) apply inside a modifier. null removes a key."}};
     add("add_feature_modifier",
-        "Add a modifier volume around a feature from get_model_features and give it settings that apply only inside it. shape=mesh "
-        "follows the feature band by band: a slab along a slope or curve, one prism for a straight wall. shape=box fills the "
-        "feature's bounding box, including any other geometry inside it. margin_mm (default 1) grows either shape in every "
-        "direction. Layer height and other object-wide settings cannot vary inside a modifier. type=support_blocker makes the "
-        "volume keep supports out instead and takes no settings: use it with shape=mesh and the default margin on a cavity, so "
-        "the roof over the void is covered too.",
+        "Add a modifier volume around features from get_model_features and give it settings that apply only inside it. Name the "
+        "features one of four ways: feature_id for one, feature_ids for several, feature_kind for every feature of that kind, "
+        "including those the report did not list, or feature_kinds for every feature of several kinds. Several features become one "
+        "modifier: features that get the same settings belong in one. shape=mesh follows the feature band by band and is fitted to "
+        "the solid it holds: whole separate pieces of the cross-section where it can, a clean cut where it must go through "
+        "material, in line with the cuts of the object's other modifiers. shape=box fills the feature's bounding box, including "
+        "any other geometry inside it, and is not fitted. margin_mm (default 1) grows either shape in every direction. The result's "
+        "cut_through_solid_mm is how far it cuts through material in one layer: 0 means it holds whole pieces only. Settings that "
+        "decide how walls are built split the walls along such a cut, which the result lists as walls_split. Layer height and other "
+        "object-wide settings cannot vary inside a modifier. type=support_blocker makes the volume keep supports out instead and "
+        "takes no settings: use it with shape=mesh and the default margin. On a cavity it covers the roof over the void too. On "
+        "an overhang it covers the whole underside the supports would hold up there, which can reach past the feature, because a "
+        "blocker over part of it leaves supports at its edge; the result gives that area as unsupported_underside_mm2.",
         {{"feature_id", str()},
+         {"feature_ids", {{"type", "array"}, {"items", str()}, {"minItems", 1}, {"maxItems", 64}}},
+         {"feature_kind", {{"type", "string"}, {"enum", feature_kinds()}}},
+         {"feature_kinds", {{"type", "array"}, {"items", {{"type", "string"}, {"enum", feature_kinds()}}}, {"minItems", 1}, {"maxItems", 16}}},
          {"shape", enumeration({"box", "mesh"})},
          {"type", enumeration({"modifier", "support_blocker"})},
          {"margin_mm", number(0, 20)},
          {"settings", settings},
          {"name", str()}},
-        {"feature_id", "shape"});
+        {"shape"});
     add("set_modifier_settings", "Change the settings of the modifier volume_id. null removes a key.", {{"settings", settings}},
         {"settings"});
     add("split_parts", "Split a disconnected volume into parts, preserving its transform.", json::object());
@@ -303,7 +313,7 @@ ModelOperation parse_model_operation(const json& arguments)
     for (const auto* key : {"context_id", "operation", "object_id", "volume_id"})
         if (!arguments.contains(key) || !arguments[key].is_string() || arguments[key].get_ref<const std::string&>().size() > 128)
             throw std::runtime_error("Invalid model operation identity.");
-    ModelOperation result{arguments["context_id"], arguments["operation"], arguments["object_id"], arguments["volume_id"],
+    ModelOperation result{tidy_context_id(arguments["context_id"].get<std::string>()), arguments["operation"], arguments["object_id"], arguments["volume_id"],
                           arguments.at("parameters")};
     for (const auto& entry : model_tool_catalog()) {
         if (entry["operation"] == result.operation) {
@@ -318,7 +328,8 @@ ModelToolContext capture_model_tool_context(const Model&                    mode
                                             const std::vector<std::string>& selected,
                                             const std::vector<std::string>& colors,
                                             const MixedFilamentManager&     mixes,
-                                            const std::string&              project_state)
+                                            const std::string&              project_state,
+                                            ContextParts*                   parts)
 {
     SHA256_CTX hash;
     SHA256_Init(&hash);
@@ -327,21 +338,42 @@ ModelToolContext capture_model_tool_context(const Model&                    mode
         SHA256_Update(&hash, &size, sizeof(size));
         SHA256_Update(&hash, text.data(), text.size());
     };
+    // What the id is made of, piece by piece, for a caller that has to say which piece changed:
+    // a value short enough to read is kept as it is, anything else as a digest.
+    auto digest = [](const void* data, size_t size) {
+        std::uint64_t value = 14695981039346656037ull;
+        for (size_t i = 0; i < size; ++i)
+            value = (value ^ static_cast<const unsigned char*>(data)[i]) * 1099511628211ull;
+        std::ostringstream text;
+        text << std::hex << value;
+        return text.str();
+    };
+    auto part = [&](const std::string& name, const std::string& value) {
+        if (parts)
+            (*parts)[name] = value.size() <= 120 ? value : digest(value.data(), value.size());
+    };
     json objects = json::array();
     for (const auto* object : model.objects) {
+        const std::string o = "object " + id(object->id());
         json volumes = json::array(), instances = json::array();
         for (const auto& key : object->config.keys()) {
             hash_text(key);
             hash_text(object->config.get().opt_serialize(key));
+            part(o + " setting " + key, object->config.get().opt_serialize(key));
         }
         hash_text(std::to_string(object->layer_height_profile.timestamp()));
         hash_text(std::to_string(static_cast<const ModelConfig&>(object->config).timestamp()));
+        part(o + " layer height profile stamp", std::to_string(object->layer_height_profile.timestamp()));
+        part(o + " settings stamp", std::to_string(static_cast<const ModelConfig&>(object->config).timestamp()));
         for (const auto& [range, config] : object->layer_config_ranges) {
+            const std::string r = o + " range " + json::array({range.first, range.second}).dump();
             hash_text(json::array({range.first, range.second}).dump());
             hash_text(std::to_string(config.timestamp()));
+            part(r + " stamp", std::to_string(config.timestamp()));
             for (const auto& key : config.keys()) {
                 hash_text(key);
                 hash_text(config.get().opt_serialize(key));
+                part(r + " setting " + key, config.get().opt_serialize(key));
             }
         }
         std::ostringstream metadata;
@@ -352,17 +384,25 @@ ModelToolContext capture_model_tool_context(const Model&                    mode
                     object->sla_drain_holes);
         }
         hash_text(metadata.str());
+        part(o + " origin, brim points, cut and printable flag", digest(metadata.str().data(), metadata.str().size()));
         for (const auto* volume : object->volumes) {
+            const std::string v = o + " volume " + id(volume->id());
             hash_text(std::to_string(static_cast<const ModelConfig&>(volume->config).timestamp()));
+            part(v + " settings stamp", std::to_string(static_cast<const ModelConfig&>(volume->config).timestamp()));
             const auto& mesh = volume->mesh().its;
             SHA256_Update(&hash, mesh.vertices.data(), mesh.vertices.size() * sizeof(stl_vertex));
             SHA256_Update(&hash, mesh.indices.data(), mesh.indices.size() * sizeof(stl_triangle_vertex_indices));
+            if (parts)
+                part(v + " mesh", digest(mesh.vertices.data(), mesh.vertices.size() * sizeof(stl_vertex)) + " " +
+                                      digest(mesh.indices.data(), mesh.indices.size() * sizeof(stl_triangle_vertex_indices)));
             for (const auto& key : volume->config.keys()) {
                 hash_text(key);
                 hash_text(volume->config.get().opt_serialize(key));
+                part(v + " setting " + key, volume->config.get().opt_serialize(key));
             }
             const auto matrix = volume->get_matrix();
             SHA256_Update(&hash, matrix.data(), sizeof(double) * 16);
+            part(v + " transform", digest(matrix.data(), sizeof(double) * 16));
             std::ostringstream part_metadata;
             {
                 cereal::BinaryOutputArchive archive(part_metadata);
@@ -373,6 +413,12 @@ ModelToolContext capture_model_tool_context(const Model&                    mode
             hash_text(std::to_string(volume->supported_facets.timestamp()) + ":" + std::to_string(volume->seam_facets.timestamp()) + ":" +
                       std::to_string(volume->mmu_segmentation_facets.timestamp()) + ":" +
                       std::to_string(volume->fuzzy_skin_facets.timestamp()));
+            part(v + " text, shape and cut data", digest(part_metadata.str().data(), part_metadata.str().size()));
+            part(v + " material", volume->material_id());
+            part(v + " paint stamps (support, seam, colour, fuzzy skin)",
+                 std::to_string(volume->supported_facets.timestamp()) + ":" + std::to_string(volume->seam_facets.timestamp()) + ":" +
+                     std::to_string(volume->mmu_segmentation_facets.timestamp()) + ":" +
+                     std::to_string(volume->fuzzy_skin_facets.timestamp()));
             json item = {{"id", id(volume->id())},
                          {"name", volume->name},
                          {"type", int(volume->type())},
@@ -387,6 +433,7 @@ ModelToolContext capture_model_tool_context(const Model&                    mode
         for (const auto* inst : object->instances) {
             const auto matrix = inst->get_matrix();
             SHA256_Update(&hash, matrix.data(), sizeof(double) * 16);
+            part(o + " instance " + id(inst->id()) + " transform", digest(matrix.data(), sizeof(double) * 16));
             instances.push_back({{"id", id(inst->id())}, {"position_mm", vec(inst->get_offset())}, {"printable", inst->printable}});
         }
         const auto box = object->bounding_box_exact();
@@ -400,12 +447,14 @@ ModelToolContext capture_model_tool_context(const Model&                    mode
         // Objects whose layers differ from the rest of the plate block a prime tower.
         if (!object->layer_height_profile.empty())
             objects.back()["variable_layer_height"] = true;
+        part(o + " name, bounds and parts list", objects.back().dump());
     }
     json filament_data = json::array();
     for (size_t i = 0; i < colors.size(); ++i)
         filament_data.push_back({{"id", i + 1}, {"color", colors[i]}, {"kind", "physical"}});
     auto mix_copy = mixes;
     hash_text(mix_copy.serialize_custom_entries());
+    part("mixing recipes", mix_copy.serialize_custom_entries());
     for (size_t filament = colors.size() + 1; filament <= mixes.total_filaments(colors.size()); ++filament) {
         const auto* mix = mixes.mixed_filament_from_id(unsigned(filament), colors.size());
         if (mix)
@@ -427,12 +476,32 @@ ModelToolContext capture_model_tool_context(const Model&                    mode
                    {"coordinates", "World millimetres. Top=+Z, front=-Y, right=+X. Model edits require a reviewed proposal."}};
     hash_text(result.data.dump());
     hash_text(project_state);
-    unsigned char digest[SHA256_DIGEST_LENGTH];
-    SHA256_Final(digest, &hash);
+    if (parts) {
+        part("selected objects", json(selected).dump());
+        part("filaments", filament_data.dump());
+        // The application's own state is a JSON object when it has several pieces to name.
+        const auto state = json::parse(project_state, nullptr, false);
+        if (!state.is_object())
+            part("application state", project_state);
+        else
+            for (const auto& [key, value] : state.items()) {
+                if (key != "edited_presets" || !value.is_array()) {
+                    part("application " + key, value.is_string() ? value.get<std::string>() : value.dump());
+                    continue;
+                }
+                for (const auto& preset : value)
+                    if (preset.is_object() && preset.contains("values") && preset["values"].is_object())
+                        for (const auto& [setting, text] : preset["values"].items())
+                            part("edited preset " + preset.value("name", "") + " setting " + setting,
+                                 text.is_string() ? text.get<std::string>() : text.dump());
+            }
+    }
+    unsigned char sum[SHA256_DIGEST_LENGTH];
+    SHA256_Final(sum, &hash);
     std::ostringstream encoded;
-    for (unsigned char c : digest)
+    for (unsigned char c : sum)
         encoded << std::hex << std::setw(2) << std::setfill('0') << unsigned(c);
-    result.id                 = encoded.str();
+    result.id                 = encoded.str().substr(0, CONTEXT_ID_LENGTH);
     result.data["context_id"] = result.id;
     return result;
 }
@@ -853,6 +922,8 @@ PreparedModelEdit prepare_model_edit(const Model&                    original,
         if (!object_settings)
             throw std::runtime_error("This operation requires the native application adapter.");
         ModelVolume* volume = nullptr;
+        // How far a new modifier cuts through solid material in one band; unknown for an existing one.
+        double cut = -1.;
         // A support blocker is placed like a modifier but carries no settings.
         const bool blocker = action == "add_feature_modifier" && p.value("type", "modifier") == "support_blocker";
         if (blocker ? p.contains("settings") && !p.at("settings").empty() : !p.contains("settings"))
@@ -865,21 +936,72 @@ PreparedModelEdit prepare_model_edit(const Model&                    original,
             if (inst == object.instances.end() ||
                 feature_geometry_key(object, size_t(inst - object.instances.begin()), *object_settings) != features->geometry_key)
                 throw std::runtime_error("The object changed since get_model_features. Read it again.");
-            const auto wanted  = p.at("feature_id").get<std::string>();
-            const auto feature = std::find_if(features->features.begin(), features->features.end(),
-                                              [&](const ModelFeature& item) { return item.id == wanted; });
-            if (feature == features->features.end())
-                throw std::runtime_error("Unknown feature_id. Read get_model_features again.");
+            // One feature, several by id, or every feature of one or more kinds: one volume for the group.
+            if (int(p.contains("feature_id")) + int(p.contains("feature_ids")) + int(p.contains("feature_kind")) +
+                    int(p.contains("feature_kinds")) != 1)
+                throw std::runtime_error("Give exactly one of feature_id, feature_ids, feature_kind and feature_kinds.");
+            std::vector<const ModelFeature*> wrapped;
+            if (p.contains("feature_kind") || p.contains("feature_kinds")) {
+                const auto kinds = p.contains("feature_kinds") ? p.at("feature_kinds").get<std::vector<std::string>>() :
+                                                                 std::vector<std::string>{p.at("feature_kind").get<std::string>()};
+                for (const auto& item : features->features)
+                    if (std::find(kinds.begin(), kinds.end(), item.kind) != kinds.end())
+                        wrapped.push_back(&item);
+                if (wrapped.empty())
+                    throw std::runtime_error(kinds.size() == 1 ? "This object has no feature of that kind." :
+                                                                 "This object has no feature of those kinds.");
+            } else {
+                const auto ids = p.contains("feature_ids") ? p.at("feature_ids").get<std::vector<std::string>>() :
+                                                             std::vector<std::string>{p.at("feature_id").get<std::string>()};
+                for (const auto& wanted : ids) {
+                    const auto feature = std::find_if(features->features.begin(), features->features.end(),
+                                                      [&](const ModelFeature& item) { return item.id == wanted; });
+                    if (feature == features->features.end())
+                        throw std::runtime_error("Unknown feature " + wanted + ". Read get_model_features again.");
+                    if (std::find(wrapped.begin(), wrapped.end(), &*feature) == wrapped.end())
+                        wrapped.push_back(&*feature);
+                }
+            }
+            const bool   follow = p.at("shape") == "mesh";
+            const double margin = p.value("margin_mm", 1.);
+            TriangleMesh mesh;
+            // The area a blocker keeps supports from holding up, seen from above; 0 for a cavity.
+            double       held_up = 0.;
+            if (blocker)
+                // A blocker covers everything the supports would hold up at its features, so that none
+                // is left at its edge; with nothing to hold up there, a cavity, it is the air inside.
+                mesh = TriangleMesh(support_blocker_mesh(*features, wrapped, follow, margin, &held_up));
+            else {
+                // The modifiers already on the object, in world coordinates: the new one falls in with their cuts.
+                std::vector<indexed_triangle_set> others;
+                for (const auto* other : object.volumes)
+                    if (other->type() == ModelVolumeType::PARAMETER_MODIFIER) {
+                        TriangleMesh world = other->mesh();
+                        world.transform((*inst)->get_matrix() * other->get_matrix(), true);
+                        others.push_back(std::move(world.its));
+                    }
+                auto shape = fitted_feature_modifier(*features, wrapped, follow, margin, others);
+                cut        = shape.cut_mm;
+                mesh       = TriangleMesh(std::move(shape.mesh));
+            }
             // Centre the mesh on its own origin, as add_primitive does, so the
-            // modifier rotates and scales about itself in the object list.
-            TriangleMesh mesh(feature_modifier_mesh(*feature, p.at("shape") == "mesh", p.value("margin_mm", 1.)));
-            const Vec3d  center = mesh.bounding_box().center();
+            // modifier rotates and scales about itself in the object list. On
+            // whole millimetres, which keeps the fitted outline's points exact.
+            const Vec3d middle = mesh.bounding_box().center();
+            const Vec3d center(std::round(middle.x()), std::round(middle.y()), std::round(middle.z()));
             mesh.translate(-center.cast<float>());
             volume = object.add_volume(std::move(mesh), blocker ? ModelVolumeType::SUPPORT_BLOCKER : ModelVolumeType::PARAMETER_MODIFIER, false);
-            volume->name = p.value("name", feature->id);
+            // Named after its feature, or after the kind and how many it covers.
+            const bool  one_kind = std::all_of(wrapped.begin(), wrapped.end(), [&](const ModelFeature* item) { return item->kind == wrapped.front()->kind; });
+            std::string label    = wrapped.size() == 1 ? wrapped.front()->id :
+                                                         (one_kind ? wrapped.front()->kind : std::string("features")) + " x" + std::to_string(wrapped.size());
+            volume->name         = p.value("name", label);
+            edit.result["features"] = wrapped.size();
             volume->set_transformation((*inst)->get_matrix().inverse() * Transform3d(Eigen::Translation3d(center)));
             edit.result["volume_id"] = id(volume->id());
             edit.result["type"]      = blocker ? "support_blocker" : "modifier";
+            if (held_up > 0.)
+                edit.result["unsupported_underside_mm2"] = std::round(held_up * 10.) / 10.;
             edit.result["size_mm"]   = vec(volume->mesh().transformed_bounding_box((*inst)->get_matrix() * volume->get_matrix()).size());
         } else {
             volume = &find_volume(object, operation.volume_id);
@@ -888,10 +1010,26 @@ PreparedModelEdit prepare_model_edit(const Model&                    original,
         }
         if (!blocker) {
             volume->config.assign_config(prepare_modifier_settings(*object_settings, volume->config.get(), p.at("settings")));
-            json applied = json::object();
-            for (const auto& key : volume->config.keys())
+            json applied = json::object(), split = json::array();
+            for (const auto& key : volume->config.keys()) {
                 applied[key] = setting_value(volume->config.get(), key);
+                if (splits_walls(key))
+                    split.push_back(key);
+            }
             edit.result["settings"] = applied;
+            if (cut >= 0.)
+                edit.result["cut_through_solid_mm"] = cut;
+            // Regions that differ in these get walls of their own.
+            if (!split.empty() && cut != 0.)
+                edit.result["walls_split"] = {{"settings", split},
+                                              {"note", cut > 0. ?
+                                                           "These settings decide how walls are built, and this modifier cuts through solid "
+                                                           "material. The slicer gives each side of the cut walls of its own: an extra wall "
+                                                           "inside the part and a line on its surface where the cut comes out. Keep them here "
+                                                           "only if the difference is worth that; otherwise set them on the object." :
+                                                           "These settings decide how walls are built. Where this modifier cuts through solid "
+                                                           "material the slicer gives each side walls of its own: an extra wall inside the part "
+                                                           "and a line on its surface."}};
         }
         object.sort_volumes(true);
         object.invalidate_bounding_box();
@@ -981,6 +1119,41 @@ const PreviewCheckpoint& LivePreview::before(const std::string& state_id) const
 {
     verify(state_id);
     return m_before;
+}
+
+json changed_context_parts(const ContextParts& before, const ContextParts& after)
+{
+    json changes = json::array();
+    for (const auto& [name, value] : before) {
+        const auto now = after.find(name);
+        if (now == after.end())
+            changes.push_back({{"piece", name}, {"before", value}, {"after", nullptr}});
+        else if (now->second != value)
+            changes.push_back({{"piece", name}, {"before", value}, {"after", now->second}});
+    }
+    for (const auto& [name, value] : after)
+        if (before.count(name) == 0)
+            changes.push_back({{"piece", name}, {"before", nullptr}, {"after", value}});
+    return changes;
+}
+
+void HeldContexts::sync(const std::string& state_id)
+{
+    if (state_id != m_state_id)
+        m_ids.clear();
+    m_state_id = state_id;
+}
+
+void HeldContexts::issue(const std::string& context_id, const std::string& state_id)
+{
+    sync(state_id);
+    m_ids.insert(context_id);
+}
+
+void HeldContexts::clear()
+{
+    m_ids.clear();
+    m_state_id.clear();
 }
 
 } // namespace Slic3r::AIPrintAssistant

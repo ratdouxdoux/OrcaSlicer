@@ -720,6 +720,43 @@ public:
     SequentialPrintClearance m_sequential_print_clearance;
     bool m_sequential_print_clearance_first_displacement{ true };
 
+    // Places on the model that the print assistant is asking about, each in a colour of its
+    // own: faintly through the model, because an underside is hidden from most views, and
+    // solid where it is in sight. In world coordinates; they belong to no object.
+    class SurfaceMarks
+    {
+        struct Mark
+        {
+            GLModel   model;
+            ColorRGBA color;
+            bool      dimmed{ false };
+        };
+        std::vector<std::unique_ptr<Mark>> m_marks;
+
+    public:
+        void set(const std::vector<std::pair<indexed_triangle_set, ColorRGBA>>& marks);
+        // The marks to show at full strength; the others fade. All of them when none is named.
+        void emphasize(const std::vector<size_t>& which);
+        bool empty() const { return m_marks.empty(); }
+        BoundingBoxf3 box(const std::vector<size_t>& which) const;
+        void render();
+    };
+
+    SurfaceMarks m_surface_marks;
+    void set_surface_marks(const std::vector<std::pair<indexed_triangle_set, ColorRGBA>>& marks);
+    void emphasize_surface_marks(const std::vector<size_t>& which);
+    // Turns the view to these marks from outside the model, from below when they face down.
+    void look_at_surface_marks(const std::vector<size_t>& which, bool from_below);
+    // Draws the view once more and saves what it shows as a PNG file.
+    bool save_frame(const std::string& path);
+    // Blinks the arrow at a gizmo's icon, as highlight_gizmo does for an icon's file name,
+    // which is another in the dark theme.
+    void highlight_gizmo(GLGizmosManager::EType gizmo);
+    // Where an item of the main toolbar or a gizmo's icon is in this view's window, in its own
+    // pixels; empty when it is not shown.
+    wxRect main_toolbar_item_rect(const std::string& item_name) const;
+    wxRect gizmo_icon_rect(GLGizmosManager::EType gizmo) const;
+
     struct ToolbarHighlighter
     {
         void set_timer_owner(wxEvtHandler* owner, int timerid = wxID_ANY);

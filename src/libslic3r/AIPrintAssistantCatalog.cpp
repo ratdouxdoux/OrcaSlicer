@@ -40,8 +40,21 @@ json enum_value(const ConfigOptionDef& def, int value)
     return value;
 }
 
-double number(const json& value, const ConfigOptionDef& def)
+// A number written as text means the same number: a model that has to write array settings as
+// text writes these so too, and refusing them costs a call each time.
+json as_number(const json& value)
 {
+    if (value.is_string()) {
+        auto decoded = json::parse(value.get_ref<const std::string&>(), nullptr, false);
+        if (decoded.is_number())
+            return decoded;
+    }
+    return value;
+}
+
+double number(const json& given, const ConfigOptionDef& def)
+{
+    const json value = as_number(given);
     if (!value.is_number())
         throw std::runtime_error("Expected a JSON number for " + def.opt_key);
     const auto result = value.get<double>();
@@ -50,8 +63,9 @@ double number(const json& value, const ConfigOptionDef& def)
     return result;
 }
 
-int integer(const json& value, const ConfigOptionDef& def)
+int integer(const json& given, const ConfigOptionDef& def)
 {
+    const json value = as_number(given);
     if (!value.is_number_integer())
         throw std::runtime_error("Expected an integer for " + def.opt_key);
     const double result = number(value, def);

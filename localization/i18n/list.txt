@@ -1,4 +1,5 @@
 src/slic3r/GUI/AIPrintAssistantDialog.cpp
+src/slic3r/GUI/AIAppGuide.cpp
 src/slic3r/GUI/DeviceTab/uiAmsHumidityPopup.h
 src/slic3r/GUI/DeviceTab/uiAmsHumidityPopup.cpp
 src/slic3r/GUI/DeviceTab/uiDeviceUpdateVersion.h

@@ -2,11 +2,15 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include "libslic3r/AIModelFeatures.hpp"
 #include "libslic3r/AIModelTools.hpp"
+#include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/ExtrusionEntityCollection.hpp"
 #include "libslic3r/Layer.hpp"
 #include "libslic3r/MeshBoolean.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/TriangleMeshSlicer.hpp"
+#include <cmath>
+#include <functional>
+#include <map>
 #include <set>
 
 using namespace Slic3r;
@@ -88,6 +92,38 @@ double area_mm2(const ExPolygons& shapes)
         area += shape.area();
     return area * SCALING_FACTOR * SCALING_FACTOR;
 }
+
+ExPolygon rect(double x0, double y0, double x1, double y1)
+{
+    return ExPolygon(Polygon{Point::new_scale(x0, y0), Point::new_scale(x1, y0), Point::new_scale(x1, y1), Point::new_scale(x0, y1)});
+}
+
+// A report of 0.2 mm layers whose solid is given by height, for modifier shapes
+// that are checked to the hundredth of a millimetre.
+AI::FeatureReport layered(double height, const std::function<ExPolygons(double)>& solid_at)
+{
+    AI::FeatureReport report;
+    report.params.line_width = 0.45;
+    const int count          = int(std::lround(height / 0.2));
+    for (int i = 0; i < count; ++i)
+        report.solid.push_back({i * 0.2, (i + 1) * 0.2, solid_at((i + 0.5) * 0.2)});
+    return report;
+}
+
+AI::ModelFeature region(const ExPolygons& shape, double z0, double z1)
+{
+    AI::ModelFeature feature;
+    feature.kind      = "thin_wall";
+    feature.id        = "thin_wall-1";
+    feature.footprint = shape;
+    feature.slabs     = {{z0, z1, shape}};
+    const auto box    = get_extents(shape);
+    feature.box       = BoundingBoxf3(Vec3d(unscale<double>(box.min.x()), unscale<double>(box.min.y()), z0),
+                                      Vec3d(unscale<double>(box.max.x()), unscale<double>(box.max.y()), z1));
+    return feature;
+}
+
+bool same_area(const ExPolygons& a, const ExPolygons& b) { return diff_ex(a, b).empty() && diff_ex(b, a).empty(); }
 } // namespace
 
 TEST_CASE("Assistant features of a plain cube", "[AIPrintAssistant][fast]")
@@ -200,6 +236,60 @@ TEST_CASE("Assistant advises on supports and brim by fixed rules", "[AIPrintAssi
         REQUIRE(a["supports"]["touches"].size() == 2);
         CHECK(a["supports"]["touches"][0]["feature"] == "overhang-1");
         CHECK_THAT(a["supports"]["touches"][0]["area_mm2"].get<double>(), WithinAbs(100., 0.5));
+        // Each says where on the object it is, so the user can be asked about that one by name:
+        // one under each arm of the T, 10 mm above its base.
+        std::set<std::string> sides;
+        for (const auto& touch : a["supports"]["touches"]) {
+            sides.insert(touch["side"].get<std::string>());
+            CHECK_THAT(touch["height_mm"][0].get<double>(), WithinAbs(10., 0.21));
+            CHECK(touch["height_mm"][1].get<double>() <= 12.);
+            // A level underside prints in the air without support: keeping it clean means turning the object.
+            CHECK(touch["keep_clean"] == "turn_the_object");
+        }
+        CHECK(sides == std::set<std::string>{"left", "right"});
+    }
+    SECTION("An overhang the slicer leaves out as too small is no reason for supports")
+    {
+        // A block with a lip 1 mm deep and 2 mm long near its top: the slicer's support generation
+        // drops an overhang that vanishes when shrunk by two and a half line widths.
+        Fixture f;
+        auto    shape = box(20, 20, 10);
+        MeshBoolean::cgal::plus(shape, box(1, 2, 1, {20, 9, 8}));
+        f.add(std::move(shape));
+        const auto report = f.detect();
+        REQUIRE_FALSE(of(report, "overhang").empty());
+        const auto a = AI::feature_report_json(report)["advice"];
+        CHECK(a["supports"]["needed"] == false);
+        CHECK(a["supports"]["because"].empty());
+        CHECK(a["supports"]["small_overhangs_not_counted"].get<int>() >= 1);
+        // The same lip made 6 mm deep is a cantilever, which the slicer does support.
+        Fixture g;
+        auto    longer = box(20, 20, 10);
+        MeshBoolean::cgal::plus(longer, box(6, 2, 1, {20, 9, 8}));
+        g.add(std::move(longer));
+        const auto b = AI::feature_report_json(g.detect())["advice"];
+        CHECK(b["supports"]["needed"] == true);
+        CHECK_FALSE(b["supports"].contains("small_overhangs_not_counted"));
+    }
+    SECTION("A surface is placed by the third of the object it lies in")
+    {
+        // A post in the front left corner with one arm to the right at 20 mm and one to the back at
+        // 38 mm. Seen from above, front is -Y and right is +X, wherever the object stands on the plate.
+        Fixture f;
+        auto    shape = box(10, 10, 40);
+        MeshBoolean::cgal::plus(shape, box(15, 10, 2, {10, 0, 20}));
+        MeshBoolean::cgal::plus(shape, box(10, 15, 2, {0, 10, 38}));
+        shape.translate(Vec3f(100.f, 50.f, 0.f));
+        f.add(std::move(shape));
+        const auto                    a = AI::feature_report_json(f.detect())["advice"];
+        std::map<std::string, double> starts;
+        for (const auto& touch : a["supports"]["touches"])
+            starts[touch["side"].get<std::string>()] = touch["height_mm"][0].get<double>();
+        REQUIRE(starts.size() == 2);
+        REQUIRE(starts.count("front right") == 1);
+        REQUIRE(starts.count("back left") == 1);
+        CHECK_THAT(starts["front right"], WithinAbs(20., 0.21));
+        CHECK_THAT(starts["back left"], WithinAbs(38., 0.21));
     }
     SECTION("The support threshold decides which slopes count")
     {
@@ -213,6 +303,11 @@ TEST_CASE("Assistant advises on supports and brim by fixed rules", "[AIPrintAssi
         const auto a = advice(steep);
         CHECK(a["supports"]["needed"] == true);
         CHECK_THAT(a["supports"]["because"][0]["value"].get<double>(), WithinAbs(70., 1.));
+        // A sloping underside can print without supports and may sag: it is kept clean by blocking them.
+        // On the bunny the assistant asked a second question about how after the user had chosen which.
+        REQUIRE(a["supports"].contains("touches"));
+        for (const auto& touch : a["supports"]["touches"])
+            CHECK(touch["keep_clean"] == "block_supports");
     }
     SECTION("Bridges get supports past 10 mm")
     {
@@ -333,6 +428,18 @@ TEST_CASE("Assistant finds thin walls, fine detail, small sections and thin plat
         REQUIRE(small.size() == 1);
         CHECK_THAT(small[0]->box.min.z(), WithinAbs(2., 0.21));
         CHECK_THAT(small[0]->box.max.z(), WithinAbs(12., 0.21));
+        // small_perimeter_threshold is a radius: the pin's 9.4 mm outline needs 1.5, not 9.4.
+        CHECK_THAT(small[0]->measures["longest_outline_mm"].get<double>(), WithinAbs(2. * PI * 1.5, 0.15));
+        CHECK_THAT(small[0]->measures["threshold_to_cover_mm"].get<double>(), WithinAbs(1.5, 0.001));
+        // What counts as a small section does not follow the setting. On the FDM test piece the assistant
+        // set the threshold the report advised, and its next modifier was refused because the report had
+        // become out of date by that very change.
+        auto advised = settings();
+        advised.set_deserialize_strict("small_perimeter_threshold", "1.5");
+        CHECK(AI::feature_geometry_key(*f.object, 0, advised) == report.geometry_key);
+        const auto again = AI::detect_model_features(*f.object, 0, advised);
+        REQUIRE(of(again, "small_section").size() == 1);
+        CHECK(of(again, "small_section")[0]->measures == small[0]->measures);
     }
     SECTION("A three-layer plate is thinner than six shell layers")
     {
@@ -516,6 +623,29 @@ TEST_CASE("Assistant feature reports are compact, filtered and stable", "[AIPrin
     CHECK(AI::feature_geometry_key(*f.object, 0, settings()) == report.geometry_key);
 }
 
+TEST_CASE("Assistant keeps a feature report when a delete only moves transforms", "[AIPrintAssistant][fast]")
+{
+    // On the Stanford Bunny the assistant deleted its support blocker and was then told that the object
+    // had changed. Deleting an object's last other volume folds the remaining part's own transform into
+    // the instance's: both matrices change and the part stays where it was, so the report still holds.
+    Fixture f;
+    f.add(box(20, 20, 20)).set_offset(Vec3d(3.25, -1.5, 0.));
+    f.add(box(5, 5, 5, {0, 0, 30}), ModelVolumeType::SUPPORT_BLOCKER);
+    auto* instance = f.object->add_instance();
+    instance->set_offset(Vec3d(100.3, 80.7, 0.));
+    instance->set_rotation(Vec3d(0., 0., 0.3));
+    const auto        report = f.detect();
+    const Transform3d before = instance->get_matrix();
+    f.object->delete_volume(1);
+    REQUIRE(f.object->volumes.size() == 1);
+    CHECK_FALSE(instance->get_matrix().isApprox(before));
+    CHECK(f.object->volumes.front()->get_matrix().isApprox(Transform3d::Identity()));
+    CHECK(AI::feature_geometry_key(*f.object, 0, settings()) == report.geometry_key);
+    // A part that does move is read again.
+    instance->set_offset(instance->get_offset() + Vec3d(0.5, 0., 0.));
+    CHECK(AI::feature_geometry_key(*f.object, 0, settings()) != report.geometry_key);
+}
+
 TEST_CASE("Assistant builds closed modifier meshes around features", "[AIPrintAssistant][fast]")
 {
     Fixture f;
@@ -536,6 +666,41 @@ TEST_CASE("Assistant builds closed modifier meshes around features", "[AIPrintAs
         CHECK_THAT(bounds.min.x(), WithinAbs(overhang->box.min.x() - 1., 0.3));
         CHECK_THAT(bounds.max.x(), WithinAbs(overhang->box.max.x() + 1., 0.3));
     }
+}
+
+TEST_CASE("Assistant builds one modifier mesh around a group of features", "[AIPrintAssistant][fast]")
+{
+    // The undersides of a T: two overhangs, 10 mm apart, at the same height.
+    Fixture f;
+    auto    shape = box(10, 10, 10, {10, 0, 0});
+    MeshBoolean::cgal::plus(shape, box(30, 10, 2, {0, 0, 10}));
+    f.add(std::move(shape));
+    const auto report    = f.detect();
+    const auto overhangs = of(report, "overhang");
+    REQUIRE(overhangs.size() == 2);
+    for (const bool follow : {true, false}) {
+        INFO(follow);
+        const auto its = AI::feature_modifier_mesh(overhangs, follow, 1.);
+        CHECK(TriangleMesh(its).stats().open_edges == 0);
+        for (const auto* overhang : overhangs) {
+            const auto center = overhang->box.center();
+            CHECK(covers(its, center.x(), center.y(), center.z()));
+        }
+        // Not the pillar between them, which is no overhang.
+        CHECK_FALSE(covers(its, 15., 5., 5.));
+        const double both = its_volume(AI::feature_modifier_mesh(*overhangs[0], follow, 1.)) +
+                            its_volume(AI::feature_modifier_mesh(*overhangs[1], follow, 1.));
+        CHECK_THAT(its_volume(its), WithinAbs(both, 0.05 * both));
+    }
+    // Features whose grown outlines overlap are united, so even-odd slicing reads them like the default.
+    const std::vector<const AI::ModelFeature*> twice = {overhangs[0], overhangs[0], overhangs[1]};
+    const auto                                 its   = AI::feature_modifier_mesh(twice, true, 6.);
+    CHECK(TriangleMesh(its).stats().open_edges == 0);
+    for (double z = 5.; z < 15.; z += 0.83) {
+        INFO(z);
+        CHECK_THAT(area_mm2(slice_at(its, z, MeshSlicingParams::SlicingMode::EvenOdd)), WithinAbs(area_mm2(slice_at(its, z)), 0.01));
+    }
+    CHECK_THROWS(AI::feature_modifier_mesh(std::vector<const AI::ModelFeature*>{}, true, 1.));
 }
 
 TEST_CASE("Assistant mesh modifiers follow sloped features", "[AIPrintAssistant][fast]")
@@ -634,11 +799,21 @@ TEST_CASE("Assistant adds and edits feature modifiers through model operations",
     REQUIRE(added != volumes.end());
     CHECK((*added)->name == overhang->id);
     CHECK((*added)->config.get().option<ConfigOptionFloats>("outer_wall_speed")->values.front() == 20.);
-    // In world coordinates the modifier wraps the feature, whatever the instance offset.
-    const auto world = (*added)->mesh().transformed_bounding_box(edit.model.objects.front()->instances.front()->get_matrix() *
-                                                                 (*added)->get_matrix());
-    CHECK(world.contains(overhang->box.center()));
+    // In world coordinates the modifier holds the material over the face, whatever the instance offset.
+    const Vec3d above(0., 0., 0.1);
+    const auto  world = (*added)->mesh().transformed_bounding_box(edit.model.objects.front()->instances.front()->get_matrix() *
+                                                                  (*added)->get_matrix());
+    CHECK(world.contains(overhang->box.center() + above));
     CHECK(edit.result["settings"]["outer_wall_speed"][0] == 20.);
+    // It parts the wing from the rest of the slab across its 10 mm width, and a wall speed splits the walls there.
+    CHECK_THAT(edit.result["cut_through_solid_mm"].get<double>(), WithinAbs(10., 0.5));
+    CHECK(edit.result["walls_split"]["settings"] == json::array({"outer_wall_speed"}));
+    // The column under the slab is not what the overhang is made of: it stays whole.
+    CHECK_THAT(world.min.z(), WithinAbs(10., 0.001));
+    // What fills a region splits no wall.
+    const auto filled = prepare(model, "add_feature_modifier", {{"feature_id", overhang->id}, {"shape", "mesh"}, {"settings", {{"bridge_speed", 12}}}});
+    CHECK(filled.result["cut_through_solid_mm"].get<double>() > 0.);
+    CHECK_FALSE(filled.result.contains("walls_split"));
 
     const auto modifier_id = std::string(edit.result["volume_id"]);
     const auto changed     = prepare(edit.model, "set_modifier_settings", {{"settings", {{"outer_wall_speed", nullptr}, {"wall_loops", 5}}}},
@@ -648,11 +823,171 @@ TEST_CASE("Assistant adds and edits feature modifiers through model operations",
     CHECK_NOTHROW(prepare(edit.model, "add_feature_modifier", {{"feature_id", overhang->id}, {"shape", "box"}, {"settings", {{"wall_loops", 3}}}}));
 
     CHECK_THROWS(prepare(model, "add_feature_modifier", {{"feature_id", "overhang-99"}, {"shape", "box"}, {"settings", {{"wall_loops", 3}}}}));
+
+    // One modifier for every overhang, by kind or by ids.
+    const auto all_overhangs = of(features, "overhang");
+    REQUIRE(all_overhangs.size() == 2);
+    for (const auto& which : {json({{"feature_kind", "overhang"}}), json({{"feature_ids", {all_overhangs[0]->id, all_overhangs[1]->id}}})}) {
+        INFO(which.dump());
+        json parameters = {{"shape", "mesh"}, {"settings", {{"bridge_speed", 12}}}};
+        parameters.update(which);
+        const auto  grouped = prepare(model, "add_feature_modifier", parameters);
+        const auto& parts   = grouped.model.objects.front()->volumes;
+        CHECK(std::count_if(parts.begin(), parts.end(), [](const ModelVolume* v) { return v->is_modifier(); }) == 1);
+        const auto modifier = std::find_if(parts.begin(), parts.end(), [](const ModelVolume* v) { return v->is_modifier(); });
+        CHECK((*modifier)->name == "overhang x2");
+        CHECK(grouped.result["features"] == 2);
+        const auto world = (*modifier)->mesh().transformed_bounding_box(grouped.model.objects.front()->instances.front()->get_matrix() *
+                                                                        (*modifier)->get_matrix());
+        for (const auto* overhang : all_overhangs)
+            CHECK(world.contains(overhang->box.center() + above));
+    }
+    // Several kinds in one modifier, for features that get the same settings.
+    const auto mixed = prepare(model, "add_feature_modifier",
+                               {{"feature_kinds", {"overhang", "bridge"}}, {"shape", "mesh"}, {"settings", {{"bridge_speed", 12}}}});
+    CHECK(mixed.result["features"] == 2);
+    CHECK_THROWS(prepare(model, "add_feature_modifier",
+                         {{"feature_kinds", {"bridge", "floating"}}, {"shape", "mesh"}, {"settings", {{"bridge_speed", 12}}}}));
+    CHECK_THROWS(prepare(model, "add_feature_modifier",
+                         {{"feature_kind", "overhang"}, {"feature_kinds", {"overhang"}}, {"shape", "mesh"}, {"settings", {{"bridge_speed", 12}}}}));
+    // A wall setting the slicer reads once for all the walls of a layer is refused on its own.
+    CHECK_THROWS(prepare(model, "add_feature_modifier", {{"feature_kind", "overhang"}, {"shape", "mesh"}, {"settings", {{"overhang_4_4_speed", 12}}}}));
+    CHECK_THROWS(prepare(edit.model, "set_modifier_settings", {{"settings", {{"outer_wall_speed", nullptr}, {"small_perimeter_threshold", 2}}}},
+                         modifier_id));
+    CHECK_THROWS(prepare(model, "add_feature_modifier", {{"shape", "mesh"}, {"settings", {{"wall_loops", 3}}}}));
+    CHECK_THROWS(prepare(model, "add_feature_modifier",
+                         {{"feature_id", overhang->id}, {"feature_kind", "overhang"}, {"shape", "mesh"}, {"settings", {{"wall_loops", 3}}}}));
+    CHECK_THROWS(prepare(model, "add_feature_modifier", {{"feature_kind", "bridge"}, {"shape", "mesh"}, {"settings", {{"wall_loops", 3}}}}));
+    CHECK_THROWS(prepare(model, "add_feature_modifier", {{"feature_kind", "invented"}, {"shape", "mesh"}, {"settings", {{"wall_loops", 3}}}}));
+    CHECK_THROWS(prepare(model, "add_feature_modifier",
+                         {{"feature_ids", {overhang->id, "overhang-99"}}, {"shape", "mesh"}, {"settings", {{"wall_loops", 3}}}}));
     CHECK_THROWS(prepare(model, "add_feature_modifier", {{"feature_id", overhang->id}, {"shape", "box"}, {"settings", {{"layer_height", 0.1}}}}));
     CHECK_THROWS(prepare(model, "set_modifier_settings", {{"settings", {{"wall_loops", 3}}}}, std::to_string(object->volumes[0]->id().id)));
     // Moving the object makes the report stale.
     auto moved = prepare(model, "transform", {{"mode", "move"}, {"value", {5, 0, 0}}});
     CHECK_THROWS(prepare(moved.model, "add_feature_modifier", {{"feature_id", overhang->id}, {"shape", "box"}, {"settings", {{"wall_loops", 3}}}}));
+}
+
+TEST_CASE("Assistant fits a modifier to the solid it holds", "[AIPrintAssistant][fast]")
+{
+    // The plain mesh ends wherever the grown outline falls. On the FDM test piece that left
+    // strips a fraction of a line wide beside its faces, and the slice of the saved project failed.
+    const ExPolygons block{rect(0, 0, 20, 20)};
+    const auto       report = layered(10., [&](double) { return block; });
+    const auto       fitted = [&](const AI::FeatureReport& in, const ExPolygons& shape, double margin, double z0 = 0., double z1 = 10.,
+                            const std::vector<indexed_triangle_set>& others = {}) {
+        const auto feature = region(shape, z0, z1);
+        return AI::fitted_feature_modifier(in, {&feature}, true, margin, others);
+    };
+
+    SECTION("A strip left along the surface joins the modifier")
+    {
+        const auto shape = fitted(report, {rect(0, 0, 19.7, 20)}, 0.);
+        CHECK(shape.cut_mm == 0.);
+        CHECK(covers(shape.mesh, 19.9, 10, 5));
+        CHECK(TriangleMesh(shape.mesh).stats().open_edges == 0);
+    }
+    SECTION("A strip of its own is too thin to hold")
+    {
+        CHECK_THROWS(fitted(report, {rect(0, 0, 0.3, 20)}, 0.));
+    }
+    SECTION("Half a block is cut once, on the grid, and wrapped in air on its other sides")
+    {
+        const auto shape = fitted(report, {rect(0, 0, 10.003, 20)}, 0.);
+        CHECK_THAT(shape.cut_mm, WithinAbs(20., 0.1));
+        CHECK(covers(shape.mesh, 5, 10, 5));
+        CHECK_FALSE(covers(shape.mesh, 10.1, 10, 5));
+        CHECK(covers(shape.mesh, -0.03, 10, 5));
+        // Where the cut runs through the block its points are exactly on the grid.
+        size_t          on_cut = 0, off_grid = 0;
+        std::set<float> heights;
+        for (const auto& v : shape.mesh.vertices) {
+            heights.insert(v.z());
+            if (std::abs(v.x() - 10.f) < 0.02f && v.y() >= 0.f && v.y() <= 20.f) {
+                ++on_cut;
+                off_grid += v.x() != 10.f;
+            }
+        }
+        CHECK(on_cut >= 4);
+        CHECK(off_grid == 0);
+        // One prism from the bed to the top: every band holds the same solid.
+        CHECK(heights == std::set<float>{0.f, 10.f});
+        CHECK(TriangleMesh(shape.mesh).stats().open_edges == 0);
+    }
+    SECTION("A wall that is cut across keeps its end")
+    {
+        const ExPolygons wall{rect(0, 0, 20, 0.6)};
+        const auto       thin  = layered(10., [&](double) { return wall; });
+        const auto       shape = fitted(thin, {rect(0, 0, 10, 0.6)}, 0.);
+        CHECK_THAT(shape.cut_mm, WithinAbs(0.6, 0.05));
+        CHECK(covers(shape.mesh, 5, 0.3, 5));
+        CHECK_FALSE(covers(shape.mesh, 15, 0.3, 5));
+    }
+    SECTION("Solid across an air gap is left alone, and the faces stay clear of it")
+    {
+        const ExPolygons neighbour{rect(5.3, 0, 10.3, 5)}, both{rect(0, 0, 5, 5), neighbour.front()};
+        const auto       pair  = layered(10., [&](double) { return both; });
+        const auto       shape = fitted(pair, {rect(0, 0, 5, 5)}, 1.);
+        CHECK(shape.cut_mm == 0.);
+        CHECK(covers(shape.mesh, 2.5, 2.5, 5));
+        CHECK(covers(shape.mesh, 5.04, 2.5, 5));
+        CHECK(intersection_ex(slice_at(shape.mesh, 5.), offset_ex(neighbour, float(scale_(0.04)))).empty());
+    }
+    SECTION("A second modifier falls in with the first one's cut")
+    {
+        const auto first = fitted(report, {rect(0, 0, 10, 20)}, 0.);
+        for (const double edge : {9.7, 10.3}) {
+            INFO(edge);
+            const auto alone = fitted(report, {rect(0, 0, edge, 20)}, 0.);
+            CHECK(covers(alone.mesh, 9.85, 10, 5) == (edge > 10.));
+            CHECK_FALSE(same_area(slice_at(alone.mesh, 5.), slice_at(first.mesh, 5.)));
+            const auto beside = fitted(report, {rect(0, 0, edge, 20)}, 0., 0., 10., {first.mesh});
+            CHECK(same_area(slice_at(beside.mesh, 5.), slice_at(first.mesh, 5.)));
+        }
+        // One that goes well past it keeps its own cut.
+        const auto further = fitted(report, {rect(0, 0, 15, 20)}, 0., 0., 10., {first.mesh});
+        CHECK(covers(further.mesh, 14, 10, 5));
+        CHECK_FALSE(covers(further.mesh, 16, 10, 5));
+    }
+    SECTION("The base under a pin keeps its top whole")
+    {
+        const ExPolygons base{rect(0, 0, 20, 20)}, pin{rect(9, 9, 11, 11)};
+        const auto       stood = layered(12., [&](double z) { return z < 2. ? base : pin; });
+        const auto       shape = fitted(stood, pin, 1., 2., 12.);
+        CHECK(shape.cut_mm == 0.);
+        CHECK(covers(shape.mesh, 10, 10, 5));
+        CHECK_FALSE(covers(shape.mesh, 10, 10, 1.5));
+        CHECK_THAT(double(TriangleMesh(shape.mesh).bounding_box().min.z()), WithinAbs(2., 0.001));
+        CHECK_THAT(double(TriangleMesh(shape.mesh).bounding_box().max.z()), WithinAbs(12., 0.001));
+    }
+    SECTION("A bounding box is not fitted, and still says how far it cuts")
+    {
+        const auto feature = region({rect(0, 0, 10, 20)}, 0., 10.);
+        const auto shape   = AI::fitted_feature_modifier(report, {&feature}, false, 0.);
+        CHECK_THAT(shape.cut_mm, WithinAbs(20., 0.1));
+        CHECK(shape.mesh.vertices.size() == 8);
+    }
+}
+
+TEST_CASE("Assistant recognises a test piece by its name", "[AIPrintAssistant][fast]")
+{
+    for (const char* name : {"ksr_fdmtest_v4", "Overhang_Test.stl", "3DBenchy", "bridging 20mm", "XYZ calibration cube", "悬垂测试", "公差"}) {
+        INFO(name);
+        CHECK(AI::looks_like_test_piece(name));
+    }
+    for (const char* name : {"phone stand", "Golden Gate bridge", "bracket_v2", ""}) {
+        INFO(name);
+        CHECK_FALSE(AI::looks_like_test_piece(name));
+    }
+    // The advice carries it, so the same object gets the same question on every run.
+    Fixture f;
+    auto    shape = box(10, 10, 10, {10, 0, 0});
+    MeshBoolean::cgal::plus(shape, box(30, 10, 2, {0, 0, 10}));
+    f.add(std::move(shape));
+    f.object->name = "overhang test";
+    CHECK(AI::feature_report_json(f.detect())["advice"]["supports"]["test_piece"] == true);
+    f.object->name = "shelf";
+    CHECK_FALSE(AI::feature_report_json(f.detect())["advice"]["supports"].contains("test_piece"));
 }
 
 TEST_CASE("Assistant blocks supports inside a cavity", "[AIPrintAssistant][fast]")
@@ -746,6 +1081,81 @@ TEST_CASE("Assistant support blockers keep the slicer's supports out of a cavity
              {"parameters", {{"feature_id", cavities[0]->id}, {"shape", "mesh"}, {"type", "support_blocker"}}}});
         const auto edit = AI::prepare_model_edit(model, mixes, colors, op, AI_ASSISTANT_RESOURCE_DIR, std::nullopt, &config, &features);
         CHECK(support_length(edit.model, config) == 0.);
+    }
+}
+
+TEST_CASE("Assistant support blockers cover the whole underside the supports would hold up", "[AIPrintAssistant][fast]")
+{
+    // On the Stanford Bunny the user chose to keep the underside of an ear clean. The blocker was
+    // fitted to the one overhang feature the card named, and a support still reached the ear at
+    // the end of it, where the same underside went on as a sliver that detection had found as a
+    // feature of its own. Here an arm's underside steps up by less than a layer half way along:
+    // two features, which the slicer holds up as one area.
+    MixedFilamentManager     mixes;
+    std::vector<std::string> colors{"#FF0000"};
+    auto support_length = [](const Model& model, const DynamicPrintConfig& config) {
+        Print print;
+        print.apply(model, config);
+        print.validate();
+        print.set_status_silent();
+        print.process();
+        double length = 0.;
+        for (const auto* layer : print.objects().front()->support_layers())
+            for (const auto* entity : layer->support_fills.flatten().entities)
+                length += entity->length();
+        return length;
+    };
+    for (const auto type : {stTreeAuto, stNormalAuto}) {
+        INFO(int(type));
+        auto config = settings();
+        config.set_key_value("enable_support", new ConfigOptionBool(true));
+        config.set_key_value("support_type", new ConfigOptionEnum<SupportType>(type));
+        Model model;
+        auto* object = model.add_object();
+        object->add_volume(box(10, 10, 20), ModelVolumeType::MODEL_PART, false);
+        object->add_volume(box(10, 10, 10, {10, 0, 10}), ModelVolumeType::MODEL_PART, false);
+        object->add_volume(box(10, 10, 9.95, {20, 0, 10.05}), ModelVolumeType::MODEL_PART, false);
+        object->add_instance()->set_offset({90, 90, 0});
+        object->invalidate_bounding_box();
+        const auto features  = AI::detect_model_features(*object, 0, config);
+        const auto overhangs = of(features, "overhang");
+        REQUIRE(overhangs.size() == 2);
+        const auto* near_post = overhangs[0]->box.min.x() < overhangs[1]->box.min.x() ? overhangs[0] : overhangs[1];
+        const auto* far_end   = near_post == overhangs[0] ? overhangs[1] : overhangs[0];
+        REQUIRE(support_length(model, config) > 0.);
+
+        // What the supports would hold up at the first feature is the whole arm.
+        const auto under = AI::supported_undersides(features, {near_post});
+        REQUIRE_FALSE(under.empty());
+        BoundingBox reach;
+        for (const auto& slab : under)
+            reach.merge(get_extents(slab.shape));
+        CHECK(unscale<double>(reach.max.x()) > far_end->box.max.x() - 0.5);
+
+        const auto context = AI::capture_model_tool_context(model, {}, colors, mixes);
+        const auto op      = AI::parse_model_operation(
+            {{"context_id", context.id},
+             {"operation", "add_feature_modifier"},
+             {"object_id", std::to_string(object->id().id)},
+             {"volume_id", ""},
+             {"parameters", {{"feature_id", near_post->id}, {"shape", "mesh"}, {"type", "support_blocker"}}}});
+        const auto edit = AI::prepare_model_edit(model, mixes, colors, op, AI_ASSISTANT_RESOURCE_DIR, std::nullopt, &config, &features);
+        // The arm is 20 by 10 mm past the post.
+        CHECK_THAT(edit.result.value("unsupported_underside_mm2", 0.), WithinAbs(200., 15.));
+        const auto& volumes = edit.model.objects.front()->volumes;
+        const auto  added   = std::find_if(volumes.begin(), volumes.end(), [](const ModelVolume* v) { return v->is_support_blocker(); });
+        REQUIRE(added != volumes.end());
+        const auto world = (*added)->mesh().transformed_bounding_box(edit.model.objects.front()->instances.front()->get_matrix() *
+                                                                     (*added)->get_matrix());
+        CHECK(world.max.x() > far_end->box.max.x() + 0.9);
+        CHECK(support_length(edit.model, config) == 0.);
+
+        // A box is the box that was asked for: it stops at its feature and the far end keeps its supports.
+        auto boxed = op;
+        boxed.parameters["shape"] = "box";
+        const auto plain = AI::prepare_model_edit(model, mixes, colors, boxed, AI_ASSISTANT_RESOURCE_DIR, std::nullopt, &config, &features);
+        CHECK_FALSE(plain.result.contains("unsupported_underside_mm2"));
+        CHECK(support_length(plain.model, config) > 0.);
     }
 }
 

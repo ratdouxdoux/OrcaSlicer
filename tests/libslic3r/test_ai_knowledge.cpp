@@ -162,6 +162,9 @@ TEST_CASE("Assistant shipped knowledge base has the expert cases and the keep-de
     CHECK(found("first layer stringing travel speed", "u1x-customer-low-travel-speed-first-layer-stringing"));
     CHECK(found("petg lines not bonding temperature too low", "u1x-customer-petg-too-cold-poor-bonding"));
     CHECK(found("which filament can support petg pla silk", "u1x-customer-pla-silk-support-for-petg"));
+    // What slicing the FDM assessment model showed about modifiers and thin-wall detection.
+    CHECK(found("setting in a modifier has no effect walls", "setting-modifier-walls-and-regions"));
+    CHECK(found("detect thin wall spike tips missing", "setting-thin-wall-detection-classic-walls"));
     // The entry that explains the keep-default list names exactly the settings the application protects.
     const auto            listed = knowledge.search({{"query", "keep default process settings not changed lightly"}, {"limit", 10}}, "u1");
     std::set<std::string> keys;

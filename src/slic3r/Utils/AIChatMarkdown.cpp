@@ -87,7 +87,7 @@ std::string inline_html(View text, unsigned depth = 0)
                     const auto label = inline_html(text.substr(begin, close - begin), depth + 1);
                     if (image)
                         out += "[Image: " + label + "]";
-                    else if (chat_markdown_web_link(url))
+                    else if (chat_markdown_web_link(url) || chat_markdown_app_link(url))
                         out += "<a href=\"" + escape(url) + "\">" + label + "</a>";
                     else
                         out += label + " (" + escape(url) + ")";
@@ -268,7 +268,8 @@ public:
                         if (stacked) {
                             if (col)
                                 out += "<br>";
-                            out += "<b>" + inline_html(headers[col]) + ":</b> " + value;
+                            // A column without a heading names the row: its cell is the record's title.
+                            out += trim(headers[col]).empty() ? "<b>" + value + "</b>" : "<b>" + inline_html(headers[col]) + ":</b> " + value;
                         } else {
                             const std::string align = alignment[col].back() == ':' ? (alignment[col].front() == ':' ? "center" : "right") :
                                                                                      "left";
@@ -384,6 +385,19 @@ bool chat_markdown_web_link(View url)
         return false;
     return std::none_of(url.begin(), url.end(),
                         [](unsigned char ch) { return ch <= 32 || ch == 127 || ch == '\\' || ch == '"' || ch == '<' || ch == '>'; });
+}
+
+bool chat_markdown_app_link(View url)
+{
+    const auto colon = url.find(':');
+    if (colon == View::npos || colon + 1 >= url.size() || url.size() > 80)
+        return false;
+    const auto kind = url.substr(0, colon);
+    if (kind != "setting" && kind != "tool" && kind != "view" && kind != "place")
+        return false;
+    // Keys and names are lower-case words joined by underscores: nothing else is a link.
+    return std::all_of(url.begin() + colon + 1, url.end(),
+                       [](unsigned char ch) { return (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_'; });
 }
 
 std::string chat_markdown_html(View text, const ChatMarkdownStyle& style)

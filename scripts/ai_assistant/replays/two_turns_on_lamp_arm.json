@@ -1,0 +1,388 @@
+[
+   {
+      "answers" : [
+         0
+      ],
+      "calls" : [
+         {
+            "arguments" : {
+               "limit" : 15,
+               "object_id" : "$object"
+            },
+            "name" : "get_model_features"
+         },
+         {
+            "arguments" : {
+               "object_id" : "$object"
+            },
+            "name" : "get_print_context"
+         },
+         {
+            "arguments" : {},
+            "name" : "slice_plate"
+         },
+         {
+            "arguments" : {
+               "limit" : 5,
+               "query" : "supports overhang print quality expert case settings"
+            },
+            "name" : "search_knowledge"
+         },
+         {
+            "arguments" : {
+               "limit" : 4,
+               "query" : "bed_temperature_too_high_than_filament warning 1000C001 PLA plate temperature"
+            },
+            "name" : "search_knowledge"
+         },
+         {
+            "arguments" : {
+               "limit" : 4,
+               "query" : "ironing flat top surface expert case quality"
+            },
+            "name" : "search_knowledge"
+         },
+         {
+            "arguments" : {
+               "options" : [
+                  {
+                     "cost" : "Supports add print time and filament and leave small marks on the two undersides.",
+                     "gain" : "Arms print on tree supports, undersides stay straight and the part keeps its intended layer direction.",
+                     "label" : "Keep orientation, add supports"
+                  },
+                  {
+                     "cost" : "A 3 mm thick blade then prints 25 mm tall unsupported, and layer lines run differently through the arms.",
+                     "gain" : "A 90° lay-down turns both undersides vertical, so neither gets support marks and no supports are printed.",
+                     "label" : "Lay on its side, no supports"
+                  }
+               ],
+               "question" : "Supports are needed for both arm undersides (the 300 mm² overhang at 22 mm, front, and at 37 mm, left). How should they be handled?"
+            },
+            "name" : "ask_user"
+         },
+         {
+            "arguments" : {
+               "object_id" : "$object",
+               "query" : "support interface pattern"
+            },
+            "name" : "search_settings"
+         },
+         {
+            "arguments" : {
+               "object_id" : "$object"
+            },
+            "name" : "get_print_context"
+         },
+         {
+            "arguments" : {
+               "object_id" : "$object",
+               "query" : "rectilinear interlaced interface"
+            },
+            "name" : "search_settings"
+         },
+         {
+            "arguments" : {
+               "object_id" : "$object",
+               "query" : "support_top_z_distance"
+            },
+            "name" : "search_settings"
+         },
+         {
+            "arguments" : {
+               "object_id" : "$object",
+               "query" : "support interface"
+            },
+            "name" : "search_settings"
+         },
+         {
+            "arguments" : {
+               "changes" : [
+                  {
+                     "basis" : "feature",
+                     "impact" : "large",
+                     "key" : "enable_support",
+                     "reference" : "overhang-1",
+                     "value" : true,
+                     "why" : "Both arm undersides hang over air with nothing to print on, so they need support."
+                  },
+                  {
+                     "basis" : "dependency",
+                     "impact" : "small",
+                     "key" : "max_bridge_length",
+                     "reference" : "enable_support",
+                     "value" : 10,
+                     "why" : "Only bridges longer than 10 mm get supported, so short spans are still printed as clean bridges."
+                  },
+                  {
+                     "basis" : "knowledge",
+                     "impact" : "small",
+                     "key" : "support_interface_top_layers",
+                     "reference" : "u1x-tree-support-interface-islands",
+                     "value" : 4,
+                     "why" : "A four-layer interface gives the supported undersides a smooth finish instead of the support lines telegraphing through."
+                  },
+                  {
+                     "basis" : "knowledge",
+                     "impact" : "small",
+                     "key" : "support_interface_spacing",
+                     "reference" : "u1x-tree-support-interface-islands",
+                     "value" : 0,
+                     "why" : "A solid interface leaves no gaps for the underside to sag into."
+                  },
+                  {
+                     "basis" : "knowledge",
+                     "impact" : "small",
+                     "key" : "support_interface_pattern",
+                     "reference" : "u1x-tree-support-interface-islands",
+                     "value" : "rectilinear_interlaced",
+                     "why" : "Interlaced lines spread each interface layer over the previous one and hold the first model layer flat."
+                  },
+                  {
+                     "basis" : "knowledge",
+                     "impact" : "small",
+                     "key" : "support_object_xy_distance",
+                     "reference" : "u1x-tree-support-interface-islands",
+                     "value" : 0.5,
+                     "why" : "A little more clearance makes the supports easier to peel off without scarring the sides."
+                  }
+               ],
+               "context_id" : "$settings",
+               "explanation" : "Enable tree supports for the two unsupported 300 mm² arm undersides and give them a dense, easy-release interface.",
+               "object_id" : "$object",
+               "outcome" : "propose_changes",
+               "schema_version" : 2
+            },
+            "name" : "propose_settings"
+         },
+         {
+            "arguments" : {},
+            "name" : "slice_plate"
+         },
+         {
+            "arguments" : {
+               "height_mm" : 20,
+               "max_moves" : 12,
+               "radius_mm" : 4
+            },
+            "name" : "get_slice_context"
+         }
+      ]
+   },
+   {
+      "answers" : [],
+      "calls" : [
+         {
+            "arguments" : {},
+            "name" : "list_model_tools"
+         },
+         {
+            "arguments" : {
+               "context_id" : "$model",
+               "object_id" : "$object",
+               "operation" : "add_feature_modifier",
+               "parameters" : {
+                  "feature_id" : "overhang-1",
+                  "name" : "No support under lower arm",
+                  "shape" : "mesh",
+                  "type" : "support_blocker"
+               },
+               "volume_id" : ""
+            },
+            "name" : "propose_model_operation"
+         },
+         {
+            "arguments" : {},
+            "name" : "get_model_context"
+         },
+         {
+            "arguments" : {
+               "context_id" : "$model",
+               "object_id" : "$object",
+               "operation" : "add_feature_modifier",
+               "parameters" : {
+                  "feature_id" : "overhang-1",
+                  "name" : "No support under lower arm",
+                  "shape" : "mesh",
+                  "type" : "support_blocker"
+               },
+               "volume_id" : ""
+            },
+            "name" : "propose_model_operation"
+         },
+         {
+            "arguments" : {
+               "context_id" : "$model",
+               "object_id" : "$object",
+               "operation" : "add_feature_modifier",
+               "parameters" : {
+                  "feature_id" : "overhang-1",
+                  "margin_mm" : 1,
+                  "name" : "No support under lower arm",
+                  "shape" : "mesh",
+                  "type" : "support_blocker"
+               },
+               "volume_id" : ""
+            },
+            "name" : "propose_model_operation"
+         },
+         {
+            "arguments" : {
+               "limit" : 10,
+               "object_id" : "$object"
+            },
+            "name" : "get_model_features"
+         },
+         {
+            "arguments" : {
+               "context_id" : "$model",
+               "object_id" : "$object",
+               "operation" : "add_feature_modifier",
+               "parameters" : {
+                  "feature_id" : "overhang-1",
+                  "name" : "No support under lower arm",
+                  "shape" : "mesh",
+                  "type" : "support_blocker"
+               },
+               "volume_id" : ""
+            },
+            "name" : "propose_model_operation"
+         },
+         {
+            "arguments" : {
+               "context_id" : "$model",
+               "object_id" : "$object",
+               "operation" : "paint_surface",
+               "parameters" : {
+                  "box_max_mm" : [
+                     154,
+                     129.5,
+                     22.5
+                  ],
+                  "box_min_mm" : [
+                     129,
+                     117.5,
+                     21.5
+                  ],
+                  "channel" : "support",
+                  "face" : "bottom",
+                  "instance_id" : "$instance",
+                  "state" : "block"
+               },
+               "volume_id" : ""
+            },
+            "name" : "propose_model_operation"
+         },
+         {
+            "arguments" : {},
+            "name" : "get_model_context"
+         },
+         {
+            "arguments" : {
+               "object_id" : "$object"
+            },
+            "name" : "get_print_context"
+         },
+         {
+            "arguments" : {
+               "context_id" : "$model",
+               "object_id" : "$object",
+               "operation" : "drop_to_bed",
+               "parameters" : {},
+               "volume_id" : ""
+            },
+            "name" : "propose_model_operation"
+         },
+         {
+            "arguments" : {
+               "changes" : [
+                  {
+                     "basis" : "user_request",
+                     "impact" : "small",
+                     "key" : "bridge_speed",
+                     "reference" : "Slow the bridges and overhangs down a little more",
+                     "value" : "[35]",
+                     "why" : "The arm undersides are printed as bridges over the support interface, and 35 mm/s gives them more time to anchor than 50."
+                  },
+                  {
+                     "basis" : "user_request",
+                     "impact" : "small",
+                     "key" : "overhang_1_4_speed",
+                     "reference" : "Slow the bridges and overhangs down a little more",
+                     "value" : "[45]",
+                     "why" : "The mildest overhang band is slowed from 60 to 45 mm/s for a little more cooling."
+                  },
+                  {
+                     "basis" : "user_request",
+                     "impact" : "small",
+                     "key" : "overhang_2_4_speed",
+                     "reference" : "Slow the bridges and overhangs down a little more",
+                     "value" : "[20]",
+                     "why" : "The second overhang band is slowed from 30 to 20 mm/s."
+                  },
+                  {
+                     "basis" : "user_request",
+                     "impact" : "small",
+                     "key" : "overhang_3_4_speed",
+                     "reference" : "Slow the bridges and overhangs down a little more",
+                     "value" : "[8]",
+                     "why" : "The steep overhang band is slowed from 10 to 8 mm/s."
+                  },
+                  {
+                     "basis" : "user_request",
+                     "impact" : "medium",
+                     "key" : "overhang_4_4_speed",
+                     "reference" : "Slow the bridges and overhangs down a little more",
+                     "value" : "[8]",
+                     "why" : "This is the band both 300 mm² arm undersides print in, so it is slowed from 10 to 8 mm/s."
+                  }
+               ],
+               "context_id" : "$settings",
+               "explanation" : "Slow the bridge and overhang speed bands a little further on this object.",
+               "object_id" : "$object",
+               "outcome" : "propose_changes",
+               "schema_version" : 2
+            },
+            "name" : "propose_settings"
+         },
+         {
+            "arguments" : {},
+            "name" : "get_model_context"
+         },
+         {
+            "arguments" : {
+               "context_id" : "$model",
+               "object_id" : "$object",
+               "operation" : "add_feature_modifier",
+               "parameters" : {
+                  "feature_id" : "overhang-1",
+                  "name" : "No support under lower arm",
+                  "shape" : "mesh",
+                  "type" : "support_blocker"
+               },
+               "volume_id" : ""
+            },
+            "name" : "propose_model_operation"
+         },
+         {
+            "arguments" : {},
+            "name" : "slice_plate"
+         },
+         {
+            "arguments" : {
+               "height_mm" : 15,
+               "max_moves" : 6,
+               "radius_mm" : 6
+            },
+            "name" : "get_slice_context"
+         },
+         {
+            "arguments" : {
+               "height_mm" : 30,
+               "max_moves" : 6,
+               "radius_mm" : 6
+            },
+            "name" : "get_slice_context"
+         }
+      ]
+   }
+]

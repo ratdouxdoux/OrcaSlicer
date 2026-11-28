@@ -1,0 +1,249 @@
+[
+   {
+      "answers" : [
+         1
+      ],
+      "calls" : [
+         {
+            "arguments" : {},
+            "name" : "get_model_context"
+         },
+         {
+            "arguments" : {
+               "object_id" : "$object"
+            },
+            "name" : "get_model_features"
+         },
+         {
+            "arguments" : {},
+            "name" : "slice_plate"
+         },
+         {
+            "arguments" : {
+               "object_id" : "$object"
+            },
+            "name" : "get_print_context"
+         },
+         {
+            "arguments" : {
+               "object_id" : "$object",
+               "query" : "bed temperature"
+            },
+            "name" : "search_settings"
+         },
+         {
+            "arguments" : {
+               "object_id" : "$object",
+               "query" : "small_perimeter_threshold"
+            },
+            "name" : "search_settings"
+         },
+         {
+            "arguments" : {
+               "category" : "setting",
+               "machine" : "u1",
+               "query" : "supports on figurine overhang quality small features"
+            },
+            "name" : "search_knowledge"
+         },
+         {
+            "arguments" : {
+               "height_mm" : 118.2,
+               "max_moves" : 0,
+               "radius_mm" : 8
+            },
+            "name" : "get_slice_context"
+         },
+         {
+            "arguments" : {
+               "height_mm" : 94.5,
+               "max_moves" : 0,
+               "radius_mm" : 8
+            },
+            "name" : "get_slice_context"
+         },
+         {
+            "arguments" : {
+               "changes" : [
+                  {
+                     "basis" : "feature",
+                     "impact" : "small",
+                     "key" : "small_perimeter_threshold",
+                     "reference" : "small_section-1",
+                     "value" : "[6.5]",
+                     "why" : "The features detected as small sections (ear tips, muzzle, paw tips, loops of 40 mm or less) get their walls slowed to the small-perimeter speed instead of the full outer-wall speed, so they cool and stay in shape."
+                  }
+               ],
+               "context_id" : "$settings",
+               "explanation" : "Slow the outer walls of the small traversal loops (ear tips, muzzle) so they cool and keep their shape.",
+               "object_id" : "$object",
+               "outcome" : "propose_changes",
+               "schema_version" : 2
+            },
+            "name" : "propose_settings"
+         },
+         {
+            "arguments" : {
+               "object_id" : "$object",
+               "options" : [
+                  {
+                     "cost" : "Support marks on both undersides, plus the print time and filament the supports use.",
+                     "feature_ids" : [
+                        "overhang-1",
+                        "overhang-2"
+                     ],
+                     "gain" : "Every overhang is supported, so no underside is left printing in the air.",
+                     "label" : "Accept marks on both undersides"
+                  },
+                  {
+                     "cost" : "Supports are blocked there, so that overhang has to bridge by itself and may sag or droop slightly.",
+                     "feature_ids" : [
+                        "overhang-1"
+                     ],
+                     "gain" : "No support marks on the back-left underside at 84–90 mm; the rest still gets supports.",
+                     "label" : "Keep the back-left underside clean"
+                  },
+                  {
+                     "cost" : "Supports are blocked there, so that overhang has to bridge by itself and may sag or droop slightly.",
+                     "feature_ids" : [
+                        "overhang-2"
+                     ],
+                     "gain" : "No support marks on the front-left underside at 57–60 mm; the rest still gets supports.",
+                     "label" : "Keep the front-left underside clean"
+                  }
+               ],
+               "question" : "The bunny's overhangs need supports (chin, paws and cheeks hang in the air). Supports leave marks where they touch, and two undersides would be marked: the underside at the back left, 84–90 mm up, and the underside at the front left, 57–60 mm up. Which one should stay clean?"
+            },
+            "name" : "ask_user"
+         },
+         {
+            "arguments" : {},
+            "name" : "list_model_tools"
+         },
+         {
+            "arguments" : {
+               "object_id" : "$object",
+               "query" : "support interface pattern"
+            },
+            "name" : "search_settings"
+         },
+         {
+            "arguments" : {
+               "context_id" : "$model",
+               "object_id" : "$object",
+               "operation" : "add_feature_modifier",
+               "parameters" : {
+                  "feature_id" : "overhang-1",
+                  "margin_mm" : 1,
+                  "name" : "No supports: back-left underside (overhang-1)",
+                  "shape" : "mesh",
+                  "type" : "support_blocker"
+               },
+               "volume_id" : ""
+            },
+            "name" : "propose_model_operation"
+         },
+         {
+            "arguments" : {
+               "object_id" : "$object",
+               "query" : "support"
+            },
+            "name" : "search_settings"
+         },
+         {
+            "arguments" : {
+               "changes" : [
+                  {
+                     "basis" : "feature",
+                     "impact" : "large",
+                     "key" : "enable_support",
+                     "reference" : "overhang-1",
+                     "value" : true,
+                     "why" : "The chin, cheek and paw overhangs (up to 85° from vertical) currently print on air, so they get tree supports; the back-left underside you chose stays blocked."
+                  },
+                  {
+                     "basis" : "dependency",
+                     "impact" : "small",
+                     "key" : "max_bridge_length",
+                     "reference" : "enable_support",
+                     "value" : 10,
+                     "why" : "Bridges up to 10 mm keep printing without support, so only the long overhangs get support structures."
+                  },
+                  {
+                     "basis" : "knowledge",
+                     "impact" : "small",
+                     "key" : "support_interface_top_layers",
+                     "reference" : "u1x-tree-support-interface-islands",
+                     "value" : 4,
+                     "why" : "More interface layers under the supported underside, from Snapmaker's expert support recipe, so the interface holds its shape and leaves a cleaner surface."
+                  },
+                  {
+                     "basis" : "knowledge",
+                     "impact" : "small",
+                     "key" : "support_interface_pattern",
+                     "reference" : "u1x-tree-support-interface-islands",
+                     "value" : "rectilinear_interlaced",
+                     "why" : "Interlaced interface lines close the pad more evenly than parallel ones, from the same expert recipe."
+                  },
+                  {
+                     "basis" : "knowledge",
+                     "impact" : "small",
+                     "key" : "support_interface_spacing",
+                     "reference" : "u1x-tree-support-interface-islands",
+                     "value" : 0,
+                     "why" : "A solid interface pad under the overhangs, from the same expert recipe, instead of lines 0.5 mm apart."
+                  },
+                  {
+                     "basis" : "knowledge",
+                     "impact" : "small",
+                     "key" : "support_object_xy_distance",
+                     "reference" : "u1x-tree-support-interface-islands",
+                     "value" : 0.5,
+                     "why" : "A little more clearance between support and model so the supports come off without scarring the surface."
+                  },
+                  {
+                     "basis" : "knowledge",
+                     "impact" : "small",
+                     "key" : "support_object_first_layer_gap",
+                     "reference" : "u1x-tree-support-interface-islands",
+                     "value" : 0.5,
+                     "why" : "Wider gap where support meets the model on the first supported layer, so the base does not weld to the bunny."
+                  }
+               ],
+               "context_id" : "$settings",
+               "explanation" : "Turn on tree supports for the overhangs and use Snapmaker's expert support-interface recipe for a cleaner supported surface.",
+               "object_id" : "$object",
+               "outcome" : "propose_changes",
+               "schema_version" : 2
+            },
+            "name" : "propose_settings"
+         },
+         {
+            "arguments" : {},
+            "name" : "slice_plate"
+         },
+         {
+            "arguments" : {
+               "object_id" : "$object"
+            },
+            "name" : "get_print_context"
+         },
+         {
+            "arguments" : {
+               "height_mm" : 87,
+               "max_moves" : 0,
+               "radius_mm" : 6
+            },
+            "name" : "get_slice_context"
+         },
+         {
+            "arguments" : {
+               "height_mm" : 58.5,
+               "max_moves" : 0,
+               "radius_mm" : 6
+            },
+            "name" : "get_slice_context"
+         }
+      ]
+   }
+]

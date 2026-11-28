@@ -1,0 +1,169 @@
+[
+   {
+      "answers" : [
+         0
+      ],
+      "calls" : [
+         {
+            "arguments" : {},
+            "name" : "get_model_context"
+         },
+         {
+            "arguments" : {
+               "object_id" : "$object"
+            },
+            "name" : "get_model_features"
+         },
+         {
+            "arguments" : {},
+            "name" : "slice_plate"
+         },
+         {
+            "arguments" : {
+               "object_id" : "$object"
+            },
+            "name" : "get_print_context"
+         },
+         {
+            "arguments" : {
+               "query" : "floating cantilever overhang needs support bed temperature too high for filament"
+            },
+            "name" : "search_knowledge"
+         },
+         {
+            "arguments" : {
+               "height_mm" : 23,
+               "max_moves" : 6,
+               "radius_mm" : 3
+            },
+            "name" : "get_slice_context"
+         },
+         {
+            "arguments" : {
+               "options" : [
+                  {
+                     "cost" : "Orientation and layer direction change (37 mm tall instead of 40). I re-check the model and slice before anything is final.",
+                     "gain" : "Both arm undersides (22 mm and 37 mm) print as vertical walls instead of over air; no supports, no marks, and the bed footprint grows from 144 to about 555 mm².",
+                     "label" : "Turn it on its side"
+                  },
+                  {
+                     "cost" : "Supports cost print time and filament and leave marks on both arm undersides — the two largest flat faces of the part.",
+                     "gain" : "The part stays exactly as it is now, and both arm undersides are held up while they print.",
+                     "label" : "Keep the orientation, add supports"
+                  },
+                  {
+                     "cost" : "Orientation and layer direction change; costs the same as a plain turn.",
+                     "gain" : "The lower arm's underside stays unmarked — done by turning the object on its side, which frees the 37 mm underside too.",
+                     "label" : "Keep the 22 mm underside clean"
+                  },
+                  {
+                     "cost" : "Orientation and layer direction change; costs the same as a plain turn.",
+                     "gain" : "The upper arm's underside stays unmarked — the same turn frees the 22 mm underside as well.",
+                     "label" : "Keep the 37 mm underside clean"
+                  }
+               ],
+               "question" : "Both arm undersides print in mid-air: 300 mm² each, the lower one at 22 mm and the upper one at 37 mm. How should I handle them?"
+            },
+            "name" : "ask_user"
+         },
+         {
+            "arguments" : {},
+            "name" : "list_model_tools"
+         },
+         {
+            "arguments" : {
+               "context_id" : "$model",
+               "object_id" : "$object",
+               "operation" : "transform",
+               "parameters" : {
+                  "drop_to_bed" : true,
+                  "instance_id" : "$instance",
+                  "mode" : "rotate",
+                  "value" : [
+                     90,
+                     0,
+                     0
+                  ]
+               },
+               "volume_id" : "70"
+            },
+            "name" : "propose_model_operation"
+         },
+         {
+            "arguments" : {
+               "object_id" : "$object"
+            },
+            "name" : "get_model_features"
+         },
+         {
+            "arguments" : {},
+            "name" : "get_model_context"
+         },
+         {
+            "arguments" : {
+               "object_id" : "$object"
+            },
+            "name" : "get_print_context"
+         },
+         {
+            "arguments" : {},
+            "name" : "slice_plate"
+         },
+         {
+            "arguments" : {
+               "object_id" : "$object",
+               "query" : "small_perimeter_threshold"
+            },
+            "name" : "search_settings"
+         },
+         {
+            "arguments" : {
+               "changes" : [
+                  {
+                     "basis" : "feature",
+                     "impact" : "small",
+                     "key" : "small_perimeter_threshold",
+                     "reference" : "small_section-1",
+                     "value" : "[4.8]",
+                     "why" : "The narrow section standing above 12 mm has a 30 mm loop; slowing perimeters up to that size prints its walls and corners more cleanly."
+                  }
+               ],
+               "context_id" : "$settings",
+               "explanation" : "The turned model prints one slender standing section (12 × 3 mm, 25 mm tall) whose 30 mm loop currently runs at full outer-wall speed. Slowing just that small perimeter is the only remaining quality item the feature check points at.",
+               "object_id" : "$object",
+               "outcome" : "propose_changes",
+               "schema_version" : 2
+            },
+            "name" : "propose_settings"
+         },
+         {
+            "arguments" : {},
+            "name" : "slice_plate"
+         },
+         {
+            "arguments" : {
+               "changes" : [
+                  {
+                     "basis" : "feature",
+                     "impact" : "small",
+                     "key" : "small_perimeter_threshold",
+                     "reference" : "small_section-1",
+                     "value" : "[0.0]",
+                     "why" : "The sliced result showed the narrow section's loops already run slowly enough, so I'm returning this to the profile value instead of leaving a change with no effect."
+                  }
+               ],
+               "context_id" : "$settings",
+               "explanation" : "Measured comparison showed slowing small perimeters changed nothing on this model, so the override is withdrawn.",
+               "object_id" : "$object",
+               "outcome" : "propose_changes",
+               "schema_version" : 2
+            },
+            "name" : "propose_settings"
+         },
+         {
+            "arguments" : {},
+            "name" : "slice_plate"
+         }
+      ]
+   }
+]

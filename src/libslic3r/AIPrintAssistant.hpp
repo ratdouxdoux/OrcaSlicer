@@ -26,6 +26,14 @@ bool                            keep_default_setting(const std::string& key);
 nlohmann::json setting_value(const ConfigBase& config, const std::string& key);
 void           assign_setting(DynamicPrintConfig& config, const std::string& key, const nlohmann::json& value);
 
+// A context ID is the start of a hash of the state it stands for, and the model has to copy
+// it back. At the hash's 64 characters a model got one character wrong often enough to matter,
+// and then kept sending its own wrong copy: the cause of every refusal that a fresh read did
+// not cure. Twelve characters tell two states apart just as surely and are copied correctly.
+constexpr size_t CONTEXT_ID_LENGTH = 12;
+// The ID as the model sent it, without the spaces or capitals a copy can pick up.
+std::string      tidy_context_id(std::string id);
+
 // All capture/commit operations run on the UI thread. Only public_context is
 // sent to the provider; the complete configuration below never leaves the app.
 struct Context
@@ -119,6 +127,14 @@ DynamicPrintConfig prepare_revert(const Context& current, const Transaction& tra
 DynamicPrintConfig prepare_modifier_settings(const DynamicPrintConfig& object_settings,
                                              const DynamicPrintConfig& current,
                                              const nlohmann::json&     settings);
+// How the slicer treats a per-region setting where a modifier cuts through solid
+// material. Regions that differ in a wall-splitting setting get walls of their
+// own, so the walls are split along the cut (Layer::is_perimeter_compatible).
+// Regions that do not differ in one build their walls together and print them
+// all with one region's values: a shared-wall setting then applies to the whole
+// layer or to nothing, whatever the modifier holds.
+bool splits_walls(const std::string& key);
+bool shares_walls(const std::string& key);
 
 // The settings of one scope that differ from the preset they started from,
 // for a second look when a print went wrong: the failures the experts traced

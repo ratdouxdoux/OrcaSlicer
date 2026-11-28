@@ -375,7 +375,7 @@ json ai_plate_context(Plater& plater)
     return result;
 }
 
-AI::ModelToolContext ai_model_context(Plater& plater, bool include_selection)
+AI::ModelToolContext ai_model_context(Plater& plater, bool include_selection, AI::ContextParts* parts)
 {
     std::vector<std::string> selected;
     for (const auto& [index, instances] : plater.get_selection().get_content())
@@ -415,7 +415,7 @@ AI::ModelToolContext ai_model_context(Plater& plater, bool include_selection)
             fingerprint["selected_instances"].push_back({{"object_index", index}, {"instances", instances}});
     }
     auto context = AI::capture_model_tool_context(plater.model(), selected, physical_colors(), wxGetApp().preset_bundle->mixed_filaments,
-                                                  fingerprint.dump());
+                                                  fingerprint.dump(), parts);
     context.data["active_plate"]  = active_plate;
     context.data["plate_context"] = ai_plate_context(plater);
     for (size_t oi = 0; oi < plater.model().objects.size(); ++oi)
@@ -721,6 +721,40 @@ bool ai_reported_feature(const std::string& object_id, const std::string& featur
     return report != feature_reports().end() &&
            std::any_of(report->second.features.begin(), report->second.features.end(),
                        [&](const AIPrintAssistant::ModelFeature& feature) { return feature.id == feature_id; });
+}
+
+indexed_triangle_set ai_feature_mark(Plater& plater, const std::string& object_id, const std::string& feature_id, bool* underside)
+{
+    if (underside)
+        *underside = false;
+    const auto report = feature_reports().find(object_id);
+    if (report == feature_reports().end())
+        return {};
+    const auto feature = std::find_if(report->second.features.begin(), report->second.features.end(),
+                                      [&](const AIPrintAssistant::ModelFeature& item) { return item.id == feature_id; });
+    if (feature == report->second.features.end() || !feature->box.defined)
+        return {};
+    // Only while the object is as the report found it: a mark in the wrong place is worse than none.
+    const auto& objects = plater.model().objects;
+    const auto  object  = std::find_if(objects.begin(), objects.end(), [&](const ModelObject* o) { return std::to_string(o->id().id) == object_id; });
+    if (object == objects.end())
+        return {};
+    const auto& instances = (*object)->instances;
+    const auto  instance  = std::find_if(instances.begin(), instances.end(),
+                                         [&](const ModelInstance* i) { return std::to_string(i->id().id) == report->second.instance_id; });
+    if (instance == instances.end() ||
+        AI::feature_geometry_key(**object, size_t(instance - instances.begin()), object_settings(**object)) != report->second.geometry_key)
+        return {};
+    try {
+        const bool overhang = feature->kind == "overhang" || feature->kind == "bridge";
+        if (underside)
+            *underside = overhang;
+        // An overhang is marked as a blocker would cover it, the whole underside; other features as they are, a little proud.
+        return feature->kind == "overhang" ? AI::support_blocker_mesh(report->second, {&*feature}, true, 0.) :
+                                             AI::feature_modifier_mesh(*feature, true, 0.4);
+    } catch (const std::exception&) {
+        return {};
+    }
 }
 
 AIFeatureDetection::AIFeatureDetection(Plater& plater, const json& arguments)

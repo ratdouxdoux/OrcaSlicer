@@ -33,7 +33,7 @@ Saving or exporting a project while a live preview is pending can include those 
 
 ### Automatic model operations
 
-The following 20 operations are exposed through `propose_model_operation` and can update the cumulative preview after validation. Work occurs on the current project, using stable IDs and fresh context.
+The following 20 operations are exposed through `propose_model_operation` and can update the cumulative preview after validation. Work occurs on the current project, using stable IDs and a model context that nobody but the assistant has changed since it was read.
 
 | ID | Operation | Offered behavior and boundary |
 | --- | --- | --- |
@@ -55,8 +55,8 @@ The following 20 operations are exposed through `propose_model_operation` and ca
 | M15 | `cut` | Cut an object with a world-space plane and retain the upper side, lower side or both. Connectors and dovetails require the native cut editor. |
 | M16 | `create_mix` | Create a native recipe from loaded, compatible physical filaments and optionally assign it. Supports component percentages, simple/layer-cycle distribution, manual patterns and gradients. Components must be distinct and percentages total 100; three or more components require layer-cycle distribution. |
 | M17 | `match_color` | Use the native color solver to choose a recipe for a target RGB color, then create/optionally assign it. Preview color is approximate; physical color accuracy is not guaranteed. |
-| M20 | `add_feature_modifier` | Add a modifier volume around a feature from `get_model_features`, grown by a margin: a stack of prisms that follows the feature band by band (`mesh`), or its bounding box (`box`). Its settings apply only inside it. Requires a current feature report for the object. |
-| M21 | `set_modifier_settings` | Change or remove settings of an existing modifier volume. |
+| M20 | `add_feature_modifier` | Add a modifier volume around one feature, several, or every feature of one or more kinds from `get_model_features`, grown by a margin: a stack of prisms fitted to the solid it holds (`mesh`), or the bounding box (`box`). Its settings apply only inside it; the result gives the length of its cut through solid material and names the wall settings that cut would split. Wall settings the slicer reads once per layer are refused. Requires a current feature report for the object. With `type` `support_blocker` it places a support blocker instead, which takes no settings: on an overhang the `mesh` shape covers the whole underside the supports would hold up there, and the result gives that area. |
+| M21 | `set_modifier_settings` | Change or remove settings of an existing modifier volume, under the same rules for wall settings. |
 
 Automatic boolean, simplify, cut, add-text and edit-text operations reject objects exceeding 500,000 triangles. Other limits and parameter types come from the operation schema. Modifier settings accept per-region keys only (walls, infill, speeds and similar), validated over the object's settings; a single value fills a per-extruder setting. Layer height and other object-wide settings cannot vary inside a modifier.
 
@@ -118,7 +118,7 @@ The current implementation offers native pre-slice checks, slicing the active pl
 | S04 | Read a numbered excerpt from the application's current slice G-code. | Requires a fresh slice ID. At most 200 lines/64 KiB per call; individual long lines are truncated. Does not accept arbitrary file paths, write files or execute G-code. |
 | S05 | Explain likely causes and next steps using slice evidence, settings and attached images. | Must distinguish observations from hypotheses, explain unavailable/stale evidence and ask for relevant missing information. Cannot verify physical print success. |
 | S06 | Report native pre-slice checks on every turn. | Per-object mesh repair and placement issues, the last validation verdict and the slice blockers of the active plate. A pending background update marks the verdict as pending. |
-| S07 | Slice the active plate and return the outcome. | Uses the native Slice plate action and its confirmations; reuses an up-to-date slice; reports native print warnings, G-code checks or the slicing error. Does not export, send or print. |
+| S07 | Slice the active plate and return the outcome. | Uses the native Slice plate action and its confirmations; reuses an up-to-date slice; reports native print warnings, G-code checks or the slicing error. After an earlier slice of the plate in the conversation it compares the two: time, filament, layer count and printed height, with a note when the top of the print was lost. Does not export, send or print. |
 
 No assistant tool currently cancels or pauses a slicing job; runs automated comparison slices; exports a G-code file; submits/starts/stops a print; monitors a camera; or closes a calibration loop. The native slicer still owns those workflows. Applying edits notifies the native background-processing system and invalidates previous results; this does not constitute an exposed assistant slicing-control API.
 
@@ -135,7 +135,8 @@ The complete top-level tool interface is:
 | `generate_model` | Build a new model, or rebuild a generated one, from OpenSCAD code |
 | `get_model_source` | Read a generated model's OpenSCAD code |
 | `request_edit_scope` | Switch the settings edit scope; a shared preset is confirmed once per conversation, object scope never |
-| `ask_user` | Put one decision to the user as option buttons with gains and costs |
+| `show_in_app` | Point at settings, 3D-view tools, views and sidebar places step by step, as a card of Show buttons; changes nothing |
+| `ask_user` | Put one decision to the user as options with gains and costs; an option's `feature_ids` are marked on the model in its colour |
 | `get_print_context` | C01–C05 |
 | `search_settings` | C05 |
 | `propose_settings` | C06–C08 through the preview workflow |

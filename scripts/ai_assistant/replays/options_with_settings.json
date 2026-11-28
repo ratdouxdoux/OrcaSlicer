@@ -1,0 +1,22 @@
+[
+  {
+    "answers": [1],
+    "calls": [
+      { "name": "ask_user",
+        "arguments": { "question": "Which fit do you want to loosen on this print?",
+          "options": [
+            { "label": "Loosen holes and sockets",
+              "gain": "Holes and sockets come out a little larger, so a pin, peg or insert goes in without force.",
+              "cost": "Every hole's wall moves outward by the amount you set, so hole sizes and centres are less exact.",
+              "setting_keys": ["xy_hole_compensation"] },
+            { "label": "Shrink the outside of the part",
+              "gain": "The outer surface moves inward, so the part drops into a socket, slot or recess more easily.",
+              "cost": "The whole part measures smaller than the model, so outside dimensions no longer match your design.",
+              "setting_keys": ["xy_contour_compensation", "elefant_foot_compensation", "not_a_setting"] },
+            { "label": "Leave the fit as it is",
+              "gain": "Dimensions stay as the model has them.",
+              "cost": "Tight parts stay tight." }
+          ] } }
+    ]
+  }
+]

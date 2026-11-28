@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include "libslic3r/AISliceTools.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/Print.hpp"
@@ -63,6 +64,61 @@ TEST_CASE("Assistant slice summary reports estimates warnings and material units
     CHECK(summary["toolpath_conflict"]["height_mm"] == 42.5);
     CHECK(summary.dump().find("private-local-path") == std::string::npos);
     CHECK_FALSE(summary.contains("height_window"));
+}
+
+TEST_CASE("Assistant compares a slice with the one before it", "[AIPrintAssistant][fast]")
+{
+    using Catch::Matchers::WithinAbs;
+    // On a test piece, thin-wall detection left the top 1.76 mm unprinted and nothing said so:
+    // a summary now carries the height that is actually extruded.
+    const auto slice = [](float time, size_t layers, float top, double volume) {
+        SliceFixture fixture;
+        auto&        mode = fixture.result.print_statistics.modes[0];
+        mode.time         = time;
+        mode.layers_times.assign(layers, 1.f);
+        fixture.result.print_statistics.total_volumes_per_extruder[0] = volume;
+        for (const float z : {0.2f, top}) {
+            GCodeProcessorResult::MoveVertex move;
+            move.type     = EMoveType::Extrude;
+            move.position = Vec3f(0.f, 0.f, z);
+            fixture.result.moves.push_back(move);
+        }
+        // A travel above the print is not printed height.
+        GCodeProcessorResult::MoveVertex lift;
+        lift.type     = EMoveType::Travel;
+        lift.position = Vec3f(0.f, 0.f, top + 5.f);
+        fixture.result.moves.push_back(lift);
+        return AI::summarize_slice(fixture.result, 2, json::object());
+    };
+    const auto before = slice(17389.f, 1149, 92.04f, 51000.), after = slice(28687.f, 1127, 90.28f, 60000.);
+    CHECK_THAT(before["printed_height_mm"].get<double>(), WithinAbs(92.04, 0.001));
+    CHECK(before["filament_volume_mm3"] == 51000);
+    const auto change = AI::compare_slices(before, after);
+    CHECK(change["previous_slice_id"] == before["slice_id"]);
+    CHECK(change["estimated_time_seconds"]["before"] == 17389);
+    CHECK(change["estimated_time_seconds"]["change"] == 11298);
+    CHECK_THAT(change["estimated_time_seconds"]["change_percent"].get<double>(), WithinAbs(65.0, 0.05));
+    CHECK(change["filament_volume_mm3"]["change"] == 9000);
+    CHECK(change["estimated_layer_count"]["change"] == -22);
+    CHECK_THAT(change["printed_height_mm"]["change"].get<double>(), WithinAbs(-1.76, 0.001));
+    REQUIRE(change["attention"].size() == 1);
+    const auto note = change["attention"][0].get<std::string>();
+    CHECK(note.find("The top 1.76 mm") == 0);
+    CHECK(note.find("22 layers fewer") != std::string::npos);
+    // The same drop is no loss when the objects stand that much lower, as after the assistant turned
+    // a part on its side: the note had said the top 3.04 mm was no longer printed.
+    auto standing = before, turned = after;
+    standing["objects_height_mm"] = 92.;
+    turned["objects_height_mm"]   = 90.25;
+    CHECK(AI::compare_slices(standing, turned)["attention"].empty());
+    CHECK_THAT(AI::compare_slices(standing, turned)["objects_height_mm"]["change"].get<double>(), WithinAbs(-1.75, 0.001));
+    // Objects as high as before, or lower by less than the print lost, still leave a loss.
+    turned["objects_height_mm"] = 92.;
+    CHECK(AI::compare_slices(standing, turned)["attention"].size() == 1);
+    turned["objects_height_mm"] = 91.5;
+    CHECK(AI::compare_slices(standing, turned)["attention"].size() == 1);
+    // A longer print that still reaches the top is a cost, not a loss.
+    CHECK(AI::compare_slices(before, slice(28687.f, 1149, 92.04f, 60000.))["attention"].empty());
 }
 
 TEST_CASE("Assistant height windows include repeated heights and separate travel from extrusion ranges", "[AIPrintAssistant][fast]")

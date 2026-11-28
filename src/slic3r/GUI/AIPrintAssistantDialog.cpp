@@ -1,10 +1,13 @@
 
 #include "AIPrintAssistantDialog.hpp"
+#include "AIAppGuide.hpp"
 #include "AIModelTools.hpp"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <boost/algorithm/string/classification.hpp>
+#include <boost/algorithm/string/predicate.hpp>
 #include <boost/algorithm/string/split.hpp>
 #include <chrono>
 #include <cmath>
@@ -21,11 +24,16 @@
 #include <wx/button.h>
 #include <wx/choice.h>
 #include <wx/collpane.h>
+#include <wx/dcbuffer.h>
+#include <wx/dcclient.h>
+#include <wx/dcgraph.h>
 #include <wx/dialog.h>
 #include <wx/file.h>
 #include <wx/filedlg.h>
 #include <wx/filename.h>
 #include <wx/fontenum.h>
+#include <wx/glcanvas.h>
+#include <wx/graphics.h>
 #include <wx/image.h>
 #include <wx/html/htmlwin.h>
 #include <wx/html/htmlcell.h>
@@ -42,6 +50,7 @@
 #include <wx/timer.h>
 #include <wx/weakref.h>
 #include "libslic3r/AIPrintAssistant.hpp"
+#include "libslic3r/AISliceTools.hpp"
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/PresetBundle.hpp"
@@ -50,9 +59,11 @@
 #include "slic3r/Utils/AIPrintAssistantCredentials.hpp"
 #include "slic3r/Utils/AIChatMarkdown.hpp"
 #include "slic3r/Utils/Http.hpp"
+#include "GLCanvas3D.hpp"
 #include "GUI_App.hpp"
 #include "GUI_ObjectList.hpp"
 #include "I18N.hpp"
+#include "MainFrame.hpp"
 #include "ParamsPanel.hpp"
 #include "PartPlate.hpp"
 #include "Plater.hpp"
@@ -148,11 +159,39 @@ Button* activity_button(wxWindow* parent, const wxString& text)
     button->SetFont(Label::Body_12);
     button->SetBorderColor(StateColor(std::make_pair(wxColour("#009688"), int(StateColor::Focused)),
                                       std::make_pair(wxColour("#FFFFFF"), int(StateColor::Normal))));
+    // A line of text, not a filled button: nothing behind it but the card while it is disabled.
+    button->SetBackgroundColor(StateColor(std::make_pair(wxColour("#FFFFFF"), int(StateColor::Disabled)),
+                                          std::make_pair(wxColour("#F1F1F1"), int(StateColor::Hovered)),
+                                          std::make_pair(wxColour("#FFFFFF"), int(StateColor::Normal))));
     button->SetTextColor(StateColor(wxColour("#6B6B6A")));
     return button;
 }
 
-wxString disclosure_label(const wxString& text, bool expanded) { return wxString(expanded ? L"\u25BE  " : L"\u25B8  ") + text; }
+// A line that opens and closes what is under it. Plus and minus, because the application's
+// font has no small triangles and draws nothing in their place.
+wxString disclosure_label(const wxString& text, bool expanded) { return wxString(expanded ? L"\u2212  " : L"+  ") + text; }
+
+// A setting's name as it reads away from its settings tab. The tabs print "External" under
+// "Bridge" and "Outer wall" on the Speed page, which says nothing on a card.
+wxString setting_title(const std::string& key, const ConfigOptionDef& def)
+{
+    const auto label   = _(def.full_label.empty() ? def.label : def.full_label);
+    const auto names   = [&](const char* word) { return boost::icontains(def.label, word) || boost::icontains(def.full_label, word); };
+    const auto with    = [&](const wxString& kind) { return kind + ": " + label; };
+    if (key == "bridge_speed" || key == "internal_bridge_speed")
+        return with(_L("Bridge speed"));
+    if (boost::starts_with(key, "overhang_") && boost::ends_with(key, "_speed"))
+        return with(_L("Overhang speed"));
+    if (boost::ends_with(key, "_speed") && !names("speed"))
+        return with(_L("Speed"));
+    if (boost::ends_with(key, "_line_width") && !names("width"))
+        return with(_L("Line width"));
+    if (boost::ends_with(key, "_acceleration") && !names("accel"))
+        return with(_L("Acceleration"));
+    if (boost::ends_with(key, "_jerk") && !names("jerk"))
+        return with(_L("Jerk"));
+    return label;
+}
 
 // The endpoint shown in settings. The company gateway also says where its keys come from.
 wxString endpoint_label(AI::Provider provider)
@@ -173,29 +212,177 @@ wxFont code_font()
     return wxFont(consolas ? info.FaceName("Consolas") : info);
 }
 
-// One list item per changed setting: its old and new value, the reason the
-// assistant gave, the effect it expects and what the slicer says the setting does.
+// Everything about each changed setting, for whoever opens the details: its key, the
+// stored values, the reason the assistant gave with what it rests on, the effect it
+// expects and what the slicer says the setting does.
 wxString change_list(const AI::Context& context, const AI::Proposal& proposal, const t_config_option_keys& keys)
 {
     wxString text;
     for (const auto& key : keys) {
         const auto* def = print_config_def.get(key);
-        text += wxString::Format("- **%s** (`%s`): %s  ->  %s\n", _(def->label), from_utf8(key),
+        // A paragraph per setting, not a list: a list's indent costs a narrow sidebar a quarter of its width.
+        text += wxString::Format("**%s** (`%s`): %s  ->  %s\n", setting_title(key, *def), from_utf8(key),
                                  from_utf8(AI::setting_value(context.effective, key).dump()),
                                  from_utf8(AI::setting_value(proposal.changes, key).dump()));
         if (const auto note = proposal.notes.find(key); note != proposal.notes.end()) {
             const auto impact = note->second.impact == "small" ? _L("small") : note->second.impact == "large" ? _L("large") : _L("medium");
-            text += "  " + wxString::Format(_L("Why: %s"), from_utf8(note->second.why)) + "\n";
-            text += "  " + wxString::Format(_L("Expected effect: %s"), impact) + "\n";
+            text += wxString::Format(_L("Why: %s"), from_utf8(note->second.why)) + "\n";
+            if (!note->second.reference.empty())
+                text += wxString::Format(_L("Based on: %s"), from_utf8(note->second.basis + ", " + note->second.reference)) + "\n";
+            text += wxString::Format(_L("Expected effect: %s"), impact) + "\n";
         }
         auto about = _(def->tooltip).BeforeFirst('\n');
-        if (about.length() > 180)
-            about = about.Left(177) + "...";
+        if (about.length() > 400)
+            about = about.Left(397) + "...";
         if (!about.empty())
-            text += "  " + wxString::Format(_L("What it does: %s"), about) + "\n";
+            text += wxString::Format(_L("What it does: %s"), about) + "\n";
+        text += "\n";
     }
     return text;
 }
+
+// A number as a person writes it: no trailing zeros, at most three decimals.
+wxString plain_number(double value)
+{
+    auto text = wxString::Format("%.3f", value);
+    while (text.EndsWith("0"))
+        text.RemoveLast();
+    if (text.EndsWith("."))
+        text.RemoveLast();
+    return text == "-0" ? wxString("0") : text;
+}
+
+// A setting's value as the settings tabs show it: On and Off, the name of a
+// choice, a number with its unit. The stored form stays in the card's details.
+wxString readable_setting_value(const ConfigOptionDef& def, const json& value)
+{
+    if (value.is_null())
+        return L"—";
+    if (value.is_array()) {
+        std::vector<wxString> items;
+        for (const auto& item : value)
+            items.push_back(readable_setting_value(def, item));
+        if (items.empty())
+            return L"—";
+        // One value per extruder reads as one value while they agree.
+        if (std::all_of(items.begin(), items.end(), [&](const wxString& item) { return item == items.front(); }))
+            return items.front();
+        wxString joined;
+        for (const auto& item : items)
+            joined += (joined.empty() ? wxString() : wxString(", ")) + item;
+        return joined;
+    }
+    if (value.is_boolean())
+        return value.get<bool>() ? _L("On") : _L("Off");
+    if (value.is_number()) {
+        auto text = plain_number(value.get<double>());
+        if (def.type == coPercent || def.type == coPercents)
+            return text + "%";
+        // "mm/s or %": a plain number is in the first of the two.
+        auto unit = _(def.sidetext);
+        if (const auto either = def.sidetext.find(" or %"); either != std::string::npos)
+            unit = from_utf8(def.sidetext.substr(0, either));
+        // A unit is a few characters; a longer side text is a remark.
+        if (!unit.empty() && unit.length() <= 6 && unit.Find(' ') == wxNOT_FOUND)
+            text += (unit == "%" || unit == L"°" ? wxString() : wxString(" ")) + unit;
+        return text;
+    }
+    if (value.is_string()) {
+        const auto stored = value.get<std::string>();
+        for (size_t i = 0; i < def.enum_values.size() && i < def.enum_labels.size(); ++i)
+            if (def.enum_values[i] == stored)
+                return _(def.enum_labels[i]);
+        auto text = from_utf8(stored);
+        return text.length() > 48 ? text.Left(45) + "..." : text;
+    }
+    return from_utf8(value.dump());
+}
+
+// The heights a feature spans, or the one height it lies at.
+wxString level_range(double from, double to)
+{
+    return std::abs(to - from) < 0.05 ? plain_number(std::round(from * 10.) / 10.) :
+                                        plain_number(std::round(from * 10.) / 10.) + L"–" + plain_number(std::round(to * 10.) / 10.);
+}
+
+// A print time as hours and minutes; under an hour, minutes, and under a minute, seconds.
+wxString duration_text(double seconds)
+{
+    const long total = std::lround(std::abs(seconds));
+    if (total < 60)
+        return wxString::Format(_L("%d s"), int(total));
+    const long minutes = std::lround(total / 60.);
+    if (minutes < 60)
+        return wxString::Format(_L("%d min"), int(minutes));
+    return wxString::Format(_L("%d h %02d m"), int(minutes / 60), int(minutes % 60));
+}
+
+// A value shown as a small rounded tag: the new value of a setting.
+class ValueTag : public wxWindow
+{
+public:
+    ValueTag(wxWindow* parent, const wxString& text) : wxWindow(parent, wxID_ANY), m_text(text)
+    {
+        SetBackgroundStyle(wxBG_STYLE_PAINT);
+        SetFont(Label::Head_13);
+        wxClientDC dc(this);
+        dc.SetFont(GetFont());
+        const auto size = dc.GetTextExtent(m_text);
+        SetMinSize(wxSize(size.x + FromDIP(16), size.y + FromDIP(6)));
+        Bind(wxEVT_PAINT, [this](wxPaintEvent&) {
+            wxAutoBufferedPaintDC dc(this);
+            dc.SetBackground(wxBrush(GetParent()->GetBackgroundColour()));
+            dc.Clear();
+            dc.SetPen(*wxTRANSPARENT_PEN);
+            dc.SetBrush(wxBrush(assistant_color(wxColour("#BFE1DE"))));
+            dc.DrawRoundedRectangle(GetClientRect(), FromDIP(4));
+            dc.SetFont(GetFont());
+            dc.SetTextForeground(assistant_color(wxColour("#262E30")));
+            const auto size = dc.GetTextExtent(m_text);
+            dc.DrawText(m_text, (GetClientSize().x - size.x) / 2, (GetClientSize().y - size.y) / 2);
+        });
+    }
+
+private:
+    wxString m_text;
+};
+
+// The colours a decision's places are marked in, on the model and on the options: apart from
+// each other and from the accent, and visible on a model of any filament colour.
+const std::array<const char*, 6> MARK_COLOURS = {"#FF3DA5", "#2F8CFF", "#FFC400", "#22C55E", "#FF7A1A", "#9B5CFF"};
+
+// A row of small discs in the colours of the places an option is about.
+class ColourDots : public wxWindow
+{
+public:
+    ColourDots(wxWindow* parent, std::vector<wxColour> colours) : wxWindow(parent, wxID_ANY), m_colours(std::move(colours))
+    {
+        SetBackgroundStyle(wxBG_STYLE_PAINT);
+        const int size = FromDIP(11), gap = FromDIP(4);
+        SetMinSize(wxSize(int(m_colours.size()) * (size + gap), size + FromDIP(2)));
+        Bind(wxEVT_PAINT, [this, size, gap](wxPaintEvent&) {
+            wxAutoBufferedPaintDC dc(this);
+            dc.SetBackground(wxBrush(GetBackgroundColour()));
+            dc.Clear();
+            std::unique_ptr<wxGraphicsContext> smooth(wxGraphicsContext::Create(dc));
+            for (size_t i = 0; i < m_colours.size(); ++i) {
+                const int x = int(i) * (size + gap), y = (GetClientSize().y - size) / 2;
+                if (smooth) {
+                    smooth->SetPen(*wxTRANSPARENT_PEN);
+                    smooth->SetBrush(wxBrush(m_colours[i]));
+                    smooth->DrawEllipse(x, y, size, size);
+                } else {
+                    dc.SetPen(*wxTRANSPARENT_PEN);
+                    dc.SetBrush(wxBrush(m_colours[i]));
+                    dc.DrawEllipse(x, y, size, size);
+                }
+            }
+        });
+    }
+
+private:
+    std::vector<wxColour> m_colours;
+};
 
 // Edit scopes in the order of the scope combo box. Printer settings have no
 // edit scope: the assistant never changes them.
@@ -228,6 +415,7 @@ public:
     AIPrintAssistantPanel(wxWindow* parent, Plater* plater, std::function<void()> close);
     ~AIPrintAssistantPanel() override { cancel_request(); }
     void update_theme();
+    void run_script(const std::string& path);
     void suspend()
     {
         if (busy()) {
@@ -266,6 +454,9 @@ private:
         wxString      text;
         wxString      rendered;
         int           width = -1;
+        bool          muted = false; // supporting text, in the colour of a caption
+        wxColour      fill;          // the light-theme background of the box it is in, when not its parent's
+        int           inset = 0;     // what stands beside it on its line, which its width leaves room for
     };
     std::vector<TextBlock> m_texts;
     wxHtmlWindow*          m_stream_text = nullptr;
@@ -313,9 +504,21 @@ private:
         std::function<json(size_t choice, wxString& note)> answer;
         json                                               stopped; // The result if the user stops the assistant instead.
         std::vector<wxWeakRef<Button>>                     buttons;
+        // The boxes of a decision's options, each of which is a button; serial tells this
+        // question from an earlier one whose boxes are still in the transcript.
+        std::vector<wxWeakRef<StaticBox>>                  options;
+        size_t                                             serial = 0;
+        // The option whose box is selected, and the button that answers with it.
+        std::optional<size_t>                              selected;
+        wxWeakRef<Button>                                  confirm;
+        // The marks drawn on the model for each option, by their place among the marks, and
+        // whether each mark faces down.
+        std::vector<std::vector<size_t>>                   marks;
+        std::vector<char>                                  undersides;
         wxWeakRef<Label>                                   outcome;
     };
     std::optional<Confirmation> m_confirmation;
+    size_t                      m_confirmations = 0;
     // get_model_features pauses the queue while detection runs on a worker thread.
     struct FeaturesWait
     {
@@ -349,6 +552,14 @@ private:
     std::vector<std::shared_ptr<GeneratedCard>> m_generated;
     std::optional<AI::ModelOperation>           m_model_operation;
     std::unique_ptr<AI::LivePreview>  m_preview;
+    // The model context ids the assistant read and only its own edits have made old, and the
+    // settings context ids likewise, each with the object it was read for.
+    AI::HeldContexts                  m_held_contexts, m_held_settings;
+    // The pieces of the project when the assistant last read or changed it: what the log names
+    // as changed when an id is refused.
+    AI::ContextParts                  m_known_parts;
+    // What a refusal adds to its tool result.
+    json                              m_refusal;
     // A preview ended by manual edits; reported to the provider with the next message.
     bool                              m_project_edited = false;
     bool                              m_jump_to_end    = false; // The next layout scrolls to the newest message, wherever the view is.
@@ -357,6 +568,66 @@ private:
     // What the assistant changed in this conversation, for the developer tools' export.
     json m_change_record = json::array();
     json                              m_last_tool_result;
+    // The first and the latest slice seen of each plate in this conversation: what a new slice is compared with.
+    std::map<int, json>               m_first_slices, m_last_slices;
+    // The slice a turn started from, and the card that shows what the turn's changes cost against it.
+    std::optional<json>               m_turn_slice;
+    wxWeakRef<wxPanel>                m_cost_card;
+    // The settings card of the turn in progress. Later changes in the same turn are folded into it,
+    // so a setting that was tried and put back does not read as two changes.
+    struct TurnSettings
+    {
+        struct Row
+        {
+            json     before, after;
+            wxString why, effect;
+        };
+        wxWeakRef<wxPanel>         card;
+        std::string                target; // the scope and object the card is for
+        std::string                object_id; // the object whose own settings these are; empty for a preset's
+        wxString                   where;
+        std::vector<std::string>   keys; // in the order first changed
+        std::map<std::string, Row> rows;
+        wxString                   details; // every step, for whoever opens the details
+    };
+    std::optional<TurnSettings>       m_turn_settings;
+    // What points at a control of the application, for the locate buttons and the steps of show_in_app.
+    AppHighlight                      m_highlight;
+    // The latest feature report, for the measurements a decision card can show.
+    json                              m_last_features;
+    // The lines that open a card's details, for a scripted run that pictures them open.
+    std::vector<wxWeakRef<Button>>    m_detail_toggles;
+    // A conversation run from a file, for testing the assistant without a person at the keyboard:
+    // the model to load, the prompt of each turn, the buttons to press on its cards, and where the
+    // record of the run goes. The record lists every tool call, card and message, and which piece
+    // of the project changed during each call and between calls.
+    struct ScriptRun
+    {
+        json                                  script;
+        size_t                                turn = 0, answer = 0;
+        bool                                  loaded = false, sent = false, stepping = false, has_parts = false;
+        // A turn given as tool calls runs them in order without a provider: the same calls every time.
+        bool                                  replaying = false;
+        size_t                                call      = 0;
+        size_t                                guides    = 0; // the cards of show_in_app so far, for naming their pictures
+        std::string                           model_id; // the model context id last given to the assistant
+        std::vector<std::string>              buttons; // of the card that is waiting
+        json                                  events = json::array();
+        AI::ContextParts                      parts;   // the project at the last look
+        std::string                           project; // and its id
+        std::chrono::steady_clock::time_point since, step_since, next_at;
+    };
+    struct ScriptTimer : wxTimer
+    {
+        std::function<void()> tick;
+        void                  Notify() override
+        {
+            if (tick)
+                tick();
+        }
+    };
+    std::optional<ScriptRun> m_script;
+    ScriptTimer              m_script_timer;
     wxPoint                           m_resize_start;
     int                               m_resize_width   = 0;
     bool                              m_layout_pending = false;
@@ -371,7 +642,17 @@ private:
     void style_window(wxWindow* window, const wxColour& background = wxColour("#FFFFFF"), const wxColour& foreground = wxColour("#262E30"));
     Label*        add_label(wxWindow* parent, const wxString& text, const wxFont& font, bool muted = false);
     wxPanel*      add_card(const wxString& title, bool user = false);
-    wxHtmlWindow* add_text(wxWindow* parent, const wxString& text);
+    wxHtmlWindow* add_text(wxWindow* parent, const wxString& text, bool muted = false);
+    // A line that opens what an expert wants to see and a beginner can leave closed.
+    void          add_details(wxWindow* card, const wxString& title, std::function<void(wxPanel*)> fill);
+    void          add_rule(wxWindow* card);
+    void          add_setting_row(wxWindow* card, const wxString& name, const wxString& before, const wxString& after, const wxString& why,
+                                  const wxString& effect, std::function<void(wxWindow*)> locate = {});
+    void          forget_texts(wxWindow* parent);
+    // The card with what the turn's changes cost: time, filament and printed height before and after.
+    void          show_cost(const json& before, const json& after);
+    void          show_turn_settings();
+    wxString      measurements_text() const;
     void          add_message(const wxString& title, const wxString& text);
     void          set_text(wxHtmlWindow* label, const wxString& text);
     void          layout_chat(bool scroll = true);
@@ -401,6 +682,17 @@ private:
                       const std::vector<wxString>& buttons,
                       const wxString&              status);
     void          answer_confirmation(size_t choice);
+    void          select_option(size_t serial, size_t option);
+    // Pointing at things in the application's window: one target, and the card of show_in_app.
+    // from is the button that asked, where the arrow to the target starts; a link in a reply has
+    // no button and gives the place on the screen instead.
+    json          point_at(const AI::GuideStep& step, wxWindow* from = nullptr, const wxRect& from_place = {});
+    void          paint_arrow(wxDC& dc, const wxPoint& origin);
+    json          show_guide(const AI::ChatToolCall& call);
+    // The marks on the model: which to show at full strength, and taking them away.
+    void          show_marks(const std::vector<size_t>& which, bool turn_view);
+    void          clear_marks();
+    void          paint_option(StaticBox* box, bool selected);
     bool          ask_user(const AI::ChatToolCall& call);
     bool          request_scope(const AI::ChatToolCall& call);
     bool          request_defaults(const AI::ChatToolCall& call, const AI::Proposal& proposal);
@@ -438,8 +730,23 @@ private:
     void          export_context();
     void          import_proposal();
     void          record_change(json entry);
+    void          note_slice(json& result);
     void          mark_change_record(const char* outcome);
     void          export_change_record();
+    void          script_tick();
+    void          script_event(json event);
+    void          script_look(const std::string& when);
+    void          finish_script(const std::string& status);
+    // A picture of the window a control was pointed at in, with the highlight drawn where it is.
+    bool          save_pointing(const std::string& path);
+    int           save_screenshots(const std::string& prefix, bool end_only = false);
+    void          replay_next();
+    // The project's id, with or without the selection, noted in a recorded run that asks for it.
+    std::string   project_id(bool selection, const char* where);
+    // The same without the selection, keeping the project's pieces for the day an id is refused.
+    std::string   note_project(const char* where);
+    void          hold_settings_context(const std::string& project);
+    void          renew_settings_context(AI::Proposal& proposal);
 };
 
 void AIPrintAssistantPanel::style_window(wxWindow* window, const wxColour& background, const wxColour& foreground)
@@ -678,10 +985,14 @@ AIPrintAssistantPanel::AIPrintAssistantPanel(wxWindow* parent, Plater* plater, s
     m_settings->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { settings(); });
     m_new->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { new_chat(); });
     hide->Bind(wxEVT_BUTTON, [close](wxCommandEvent&) { close(); });
-    m_scope->Bind(wxEVT_COMBOBOX, [this](wxCommandEvent&) { invalidate_proposal(); });
+    m_scope->Bind(wxEVT_COMBOBOX, [this](wxCommandEvent&) {
+        m_held_settings.clear();
+        invalidate_proposal();
+    });
     m_add_images->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { add_images(); });
     m_remove_image->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { remove_image(); });
     m_image_list->Bind(wxEVT_LISTBOX, [this](wxCommandEvent&) { preview_image(); });
+    m_highlight.on_arrow_end([this](const json& flight) { script_event({{"event", "arrow"}, {"flight", flight}}); });
     Bind(wxEVT_TIMER, [this](wxTimerEvent&) {
         if (m_slice)
             poll_slice();
@@ -748,7 +1059,102 @@ wxPanel* AIPrintAssistantPanel::add_card(const wxString& title, bool user)
     return card;
 }
 
-wxHtmlWindow* AIPrintAssistantPanel::add_text(wxWindow* parent, const wxString& text)
+void AIPrintAssistantPanel::add_details(wxWindow* card, const wxString& title, std::function<void(wxPanel*)> fill)
+{
+    auto* toggle  = activity_button(card, disclosure_label(title, false));
+    auto* content = new wxPanel(card);
+    style_window(content);
+    content->SetSizer(new wxBoxSizer(wxVERTICAL));
+    content->Hide();
+    m_detail_toggles.erase(std::remove_if(m_detail_toggles.begin(), m_detail_toggles.end(), [](const wxWeakRef<Button>& item) { return !item; }),
+                           m_detail_toggles.end());
+    m_detail_toggles.emplace_back(toggle);
+    card->GetSizer()->Add(toggle, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(10));
+    card->GetSizer()->AddSpacer(FromDIP(4));
+    card->GetSizer()->Add(content, 0, wxEXPAND);
+    // Built when first opened: most users never open it.
+    toggle->Bind(wxEVT_BUTTON, [this, toggle, content, title, fill = std::move(fill)](wxCommandEvent&) {
+        if (content->GetChildren().empty())
+            fill(content);
+        content->Show(!content->IsShown());
+        toggle->SetLabel(disclosure_label(title, content->IsShown()));
+        layout_chat(false);
+    });
+}
+
+void AIPrintAssistantPanel::add_rule(wxWindow* card)
+{
+    auto* rule = new wxPanel(card, wxID_ANY, wxDefaultPosition, wxSize(-1, 1));
+    style_window(rule, wxColour("#EEEEEE"));
+    card->GetSizer()->Add(rule, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(10));
+}
+
+// One changed setting: its name, the old value and the new one, the reason in a
+// sentence and how much the assistant expects it to change the print.
+void AIPrintAssistantPanel::add_setting_row(wxWindow*             card,
+                                            const wxString&       name,
+                                            const wxString&       before,
+                                            const wxString&       after,
+                                            const wxString&       why,
+                                            const wxString&                effect,
+                                            std::function<void(wxWindow*)> locate)
+{
+    add_rule(card);
+    auto* values = new wxBoxSizer(wxHORIZONTAL);
+    auto* was    = add_label(card, before, Label::Body_13, true);
+    auto* arrow  = add_label(card, L"→", Label::Body_13, true);
+    auto* tag    = new ValueTag(card, after);
+    values->Add(was, 0, wxALIGN_CENTER_VERTICAL);
+    values->Add(arrow, 0, wxALIGN_CENTER_VERTICAL | wxLEFT | wxRIGHT, FromDIP(6));
+    values->Add(tag, 0, wxALIGN_CENTER_VERTICAL);
+    auto* title = add_label(card, name, Label::Head_13);
+    // The name, with the button that shows where the setting is in the application.
+    auto* named = new wxBoxSizer(wxHORIZONTAL);
+    named->Add(title, 0, wxALIGN_CENTER_VERTICAL);
+    int beside = 0;
+    if (locate) {
+        auto* where = assistant_button(card, wxEmptyString, false, "ai_locate");
+        where->SetBorderWidth(0);
+        where->SetPaddingSize(FromDIP(wxSize(4, 4)));
+        where->SetMinSize(FromDIP(wxSize(24, 24)));
+        where->SetToolTip(_L("Show where this setting is"));
+        where->Bind(wxEVT_BUTTON, [locate = std::move(locate), where](wxCommandEvent&) { locate(where); });
+        named->Add(where, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(4));
+        beside = FromDIP(28);
+    }
+    // The name and its values share a line while both fit the sidebar as it is now.
+    const int needed = title->GetTextExtent(name).x + beside + was->GetTextExtent(before).x + arrow->GetTextExtent(L"→").x +
+                       tag->GetMinSize().x + FromDIP(6) * 2 + FromDIP(8) + FromDIP(8);
+    if (needed > m_body->GetClientSize().x - FromDIP(40)) {
+        card->GetSizer()->Add(named, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(10));
+        card->GetSizer()->Add(values, 0, wxLEFT | wxRIGHT | wxTOP, FromDIP(10));
+    } else {
+        auto* line = new wxBoxSizer(wxHORIZONTAL);
+        line->Add(named, 1, wxALIGN_CENTER_VERTICAL);
+        line->Add(values, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(8));
+        card->GetSizer()->Add(line, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(10));
+    }
+    card->GetSizer()->AddSpacer(FromDIP(4));
+    if (!why.empty())
+        add_text(card, why, true);
+    if (!effect.empty())
+        card->GetSizer()->Add(add_label(card, effect, Label::Body_12, true), 0, wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(10));
+}
+
+// Text blocks of a card that is about to be rebuilt are no longer laid out.
+void AIPrintAssistantPanel::forget_texts(wxWindow* parent)
+{
+    m_texts.erase(std::remove_if(m_texts.begin(), m_texts.end(),
+                                 [&](const TextBlock& block) {
+                                     for (auto* window = block.label->GetParent(); window; window = window->GetParent())
+                                         if (window == parent)
+                                             return true;
+                                     return false;
+                                 }),
+                  m_texts.end());
+}
+
+wxHtmlWindow* AIPrintAssistantPanel::add_text(wxWindow* parent, const wxString& text, bool muted)
 {
     auto* label = new wxHtmlWindow(parent, wxID_ANY, wxDefaultPosition, wxSize(1, 20), wxHW_SCROLLBAR_NEVER);
     // wxHtmlWindow owns a scroll helper even with its scrollbars disabled. It
@@ -759,18 +1165,26 @@ wxHtmlWindow* AIPrintAssistantPanel::add_text(wxWindow* parent, const wxString& 
         forwarded.SetId(m_body->GetId());
         m_body->GetEventHandler()->ProcessEvent(forwarded);
     });
-    label->Bind(wxEVT_HTML_LINK_CLICKED, [](wxHtmlLinkEvent& event) {
+    label->Bind(wxEVT_HTML_LINK_CLICKED, [this](wxHtmlLinkEvent& event) {
         const auto url = to_utf8(event.GetLinkInfo().GetHref());
         if (AI::chat_markdown_web_link(url))
             wxLaunchDefaultBrowser(from_utf8(url));
+        else if (AI::chat_markdown_app_link(url)) {
+            // A setting, tool, view or place named in the text: shown where it is.
+            const auto colon = url.find(':');
+            const auto mouse = wxGetMousePosition();
+            point_at({url.substr(0, colon), url.substr(colon + 1), {}, {}}, nullptr, wxRect(mouse.x - 1, mouse.y - 1, 2, 2));
+        }
     });
     label->SetBorders(0);
     label->SetBackgroundColour(parent->GetBackgroundColour());
     const int fs      = Label::Body_14.GetPointSize();
     const int sizes[] = {fs, fs, fs, fs + 1, fs + 2, fs + 3, fs + 4};
     label->SetFonts(Label::Body_14.GetFaceName(), code_font().GetFaceName(), sizes);
-    parent->GetSizer()->Add(label, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(10));
+    parent->GetSizer()->Add(label, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(10));
+    parent->GetSizer()->AddSpacer(FromDIP(muted ? 6 : 10));
     m_texts.push_back({label, text});
+    m_texts.back().muted = muted;
     return label;
 }
 void AIPrintAssistantPanel::set_text(wxHtmlWindow* label, const wxString& text)
@@ -785,6 +1199,7 @@ void AIPrintAssistantPanel::add_message(const wxString& title, const wxString& t
 {
     add_text(add_card(title), text);
     layout_chat();
+    script_event({{"event", "message"}, {"title", to_utf8(title)}, {"text", to_utf8(text)}});
 }
 void AIPrintAssistantPanel::layout_chat(bool scroll)
 {
@@ -804,12 +1219,12 @@ void AIPrintAssistantPanel::layout_chat(bool scroll)
         // opened, after its parents have their actual width.
         if (!block.label->IsShownOnScreen())
             continue;
-        const int width = std::max(FromDIP(180), block.label->GetParent()->GetClientSize().x - FromDIP(20));
+        const int width = std::max(FromDIP(block.inset ? 80 : 180), block.label->GetParent()->GetClientSize().x - FromDIP(20) - block.inset);
         if (block.width == width && block.rendered == block.text)
             continue;
         block.label->SetSize(wxSize(width, block.label->GetSize().y));
-        const auto            background = block.label->GetParent()->GetBackgroundColour();
-        const auto            foreground = assistant_color(wxColour("#262E30"));
+        const auto            background = block.fill.IsOk() ? assistant_color(block.fill) : block.label->GetParent()->GetBackgroundColour();
+        const auto            foreground = assistant_color(wxColour(block.muted ? "#6B6B6A" : "#262E30"));
         AI::ChatMarkdownStyle markdown;
         markdown.background = to_utf8(background.GetAsString(wxC2S_HTML_SYNTAX));
         markdown.foreground = to_utf8(foreground.GetAsString(wxC2S_HTML_SYNTAX));
@@ -851,8 +1266,8 @@ void AIPrintAssistantPanel::begin_activity()
     activity->status = add_label(activity->content, _L("Thinking..."), Label::Body_12, true);
     activity->content->GetSizer()->Add(activity->status, 0, wxEXPAND | wxALL, FromDIP(10));
     activity->content->Hide();
-    activity->panel->GetSizer()->Add(activity->toggle, 0, wxEXPAND);
-    activity->panel->GetSizer()->Add(activity->content, 0, wxEXPAND | wxLEFT, FromDIP(8));
+    activity->panel->GetSizer()->Add(activity->toggle, 0, wxEXPAND | wxLEFT, FromDIP(10));
+    activity->panel->GetSizer()->Add(activity->content, 0, wxEXPAND | wxLEFT, FromDIP(18));
     m_messages->Add(activity->panel, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(10));
     activity->toggle->Bind(wxEVT_BUTTON, [this, activity](wxCommandEvent&) {
         activity->content->Show(!activity->content->IsShown());
@@ -936,6 +1351,7 @@ void AIPrintAssistantPanel::add_tool_card(const AI::ChatToolCall& call, const js
                  call.name == "list_model_tools"   ? _L("Read available model tools") :
                  call.name == "request_edit_scope" ? _L("Asked to change the edit scope") :
                  call.name == "ask_user"           ? _L("Asked you to decide") :
+                 call.name == "show_in_app"        ? _L("Showed where it is") :
                  call.name == "generate_model"     ? _L("Generated a model") :
                  call.name == "get_model_source"   ? _L("Read the model's code") :
                  call.name == "get_model_features" ? _L("Detected model features") :
@@ -1160,6 +1576,15 @@ void AIPrintAssistantPanel::new_chat()
     m_texts.clear();
     m_generated.clear();
     m_agreed_presets.clear();
+    m_first_slices.clear();
+    m_last_slices.clear();
+    m_held_contexts.clear();
+    m_held_settings.clear();
+    m_known_parts.clear();
+    m_turn_slice.reset();
+    m_cost_card     = nullptr;
+    m_turn_settings.reset();
+    m_last_features = nullptr;
     m_change_record = json::array();
     m_messages->Clear(true);
     m_history = json::array();
@@ -1271,8 +1696,28 @@ void AIPrintAssistantPanel::request_proposal()
         add_text(card, from_utf8(prompt));
         for (const auto& thumbnail : m_thumbnails)
             card->GetSizer()->Add(new wxStaticBitmap(card, wxID_ANY, thumbnail), 0, wxLEFT | wxBOTTOM, FromDIP(10));
+        // A slice the plate already has is what this turn's changes are measured against.
+        m_turn_slice.reset();
+        m_cost_card = nullptr;
+        m_turn_settings.reset();
+        if (ai_slice_status(*m_plater).value("status", "") == "available")
+            if (auto current = ai_slice_outcome(*m_plater); current.value("status", "") == "sliced") {
+                note_slice(current);
+                const auto noted = m_last_slices.find(current.value("plate_index", -1));
+                if (noted != m_last_slices.end() && noted->second.value("slice_id", std::string()) == current.value("slice_id", std::string()))
+                    m_turn_slice = noted->second;
+            }
+        // The id for this turn's model edits goes out with the plate inventory.
+        const auto model_context = project_id(true, "turn start");
+        const auto project       = note_project("turn start");
+        m_held_contexts.issue(model_context, project);
+        hold_settings_context(project);
+        script_event({{"event", "context_id_given"}, {"with", "the turn"}, {"id", model_context}, {"project", project}});
+        if (m_script)
+            m_script->model_id = model_context;
         m_history.push_back(
-            AI::chat_turn_message(m_provider, prompt, m_images, m_pending ? &*m_pending : nullptr, ai_plate_context(*m_plater)));
+            AI::chat_turn_message(m_provider, prompt, m_images, m_pending ? &*m_pending : nullptr, ai_plate_context(*m_plater),
+                                  wxGetApp().app_config->get("language"), model_context));
         m_prompt->Clear();
         m_images.clear();
         m_thumbnails.clear();
@@ -1290,6 +1735,11 @@ void AIPrintAssistantPanel::request_proposal()
 }
 void AIPrintAssistantPanel::start_request(bool retry)
 {
+    if (m_script && m_script->replaying) {
+        // The next call goes out from the script's timer, after the gap a provider's answer would take.
+        m_script->next_at = std::chrono::steady_clock::now() + std::chrono::milliseconds(m_script->script.value("call_gap_ms", 0));
+        return;
+    }
     if (!retry) {
         if (++m_rounds > 32)
             throw std::runtime_error("The assistant reached this message's work limit. The preview is still available: send Continue "
@@ -1479,6 +1929,8 @@ void AIPrintAssistantPanel::run_tools()
         m_tool_summary.clear();
         json result;
         bool failed = false;
+        m_refusal   = nullptr;
+        script_look("between calls, before " + call.name);
         try {
             end_preview_if_edited();
             if (call.name == "slice_plate") {
@@ -1495,6 +1947,8 @@ void AIPrintAssistantPanel::run_tools()
                 // answer_confirmation records this result and resumes the queue.
                 if (ask_user(call))
                     return;
+            } else if (call.name == "show_in_app") {
+                result = show_guide(call);
             } else if (call.name == "generate_model") {
                 // poll_generation records this result and resumes the queue.
                 start_generation(call);
@@ -1509,7 +1963,16 @@ void AIPrintAssistantPanel::run_tools()
             } else if (call.name == "get_model_context" || call.name == "list_model_tools") {
                 if (!call.arguments.is_object() || !call.arguments.empty())
                     throw std::runtime_error("This tool takes no arguments.");
-                result = call.name == "get_model_context" ? ai_model_context(*m_plater).data : ai_model_tools(*m_plater);
+                if (call.name == "get_model_context") {
+                    auto       context = ai_model_context(*m_plater);
+                    const auto project = note_project("get_model_context");
+                    m_held_contexts.issue(context.id, project);
+                    script_event({{"event", "context_id_given"}, {"with", "get_model_context"}, {"id", context.id}, {"project", project}});
+                    if (m_script)
+                        m_script->model_id = context.id;
+                    result = std::move(context.data);
+                } else
+                    result = ai_model_tools(*m_plater);
             } else if (call.name == "get_slice_context" || call.name == "read_gcode") {
                 result = ai_read_slice_tool(*m_plater, call.name, call.arguments);
             } else if (call.name == "search_knowledge") {
@@ -1524,6 +1987,7 @@ void AIPrintAssistantPanel::run_tools()
                     auto proposal = AI::parse_proposal(call.arguments.dump());
                     if (proposal.outcome != "propose_changes")
                         throw std::runtime_error("Use normal chat for advice or questions; this tool requires proposed changes.");
+                    renew_settings_context(proposal);
                     // answer_confirmation records this result and resumes the queue.
                     if (request_defaults(call, proposal))
                         return;
@@ -1531,13 +1995,18 @@ void AIPrintAssistantPanel::run_tools()
                     result = m_last_tool_result;
                 } else {
                     m_pending = current_context(nullptr, AI::read_tool_object_id(call), true);
-                    result    = AI::run_read_tool(*m_pending, call);
+                    hold_settings_context(project_id(false, "settings read"));
+                    result = AI::run_read_tool(*m_pending, call);
                 }
             }
         } catch (const std::exception& error) {
             failed = true;
             result = {{"message", error.what()}};
+            // A refused context id comes with the project as it is, so the next try needs no read.
+            if (m_refusal.is_object())
+                result.update(m_refusal);
         }
+        m_refusal = nullptr;
         record_tool_result(call, std::move(result), failed);
     }
     start_request();
@@ -1593,6 +2062,15 @@ void AIPrintAssistantPanel::ask(Confirmation                 confirmation,
     card->GetSizer()->Add(outcome, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(10));
     confirmation.outcome = outcome;
     m_confirmation       = std::move(confirmation);
+    if (m_script) {
+        m_script->buttons.clear();
+        json shown = json::array();
+        for (const auto& button : buttons)
+            m_script->buttons.push_back(to_utf8(button));
+        for (const auto& text : texts)
+            shown.push_back(to_utf8(text));
+        script_event({{"event", "card"}, {"title", to_utf8(title)}, {"texts", std::move(shown)}, {"buttons", m_script->buttons}});
+    }
     update_activity(_L("Waiting for your answer..."));
     set_busy(true);
     m_status->SetLabel(status);
@@ -1606,9 +2084,23 @@ void AIPrintAssistantPanel::answer_confirmation(size_t choice)
     try {
         auto confirmation = std::move(*m_confirmation);
         m_confirmation.reset();
+        if (!confirmation.marks.empty())
+            clear_marks();
         for (const auto& button : confirmation.buttons)
             if (button)
                 button->Disable();
+        // The chosen option keeps the accent; the boxes stop being buttons.
+        for (size_t i = 0; i < confirmation.options.size(); ++i)
+            if (auto* box = confirmation.options[i].get()) {
+                paint_option(box, i == choice);
+                std::function<void(wxWindow*)> plain = [&](wxWindow* window) {
+                    window->SetCursor(wxNullCursor);
+                    for (auto* child : window->GetChildren())
+                        plain(child);
+                };
+                plain(box);
+                box->Refresh();
+            }
         m_tool_summary.clear();
         json     result;
         bool     failed = false;
@@ -1652,6 +2144,8 @@ bool AIPrintAssistantPanel::request_scope(const AI::ChatToolCall& call)
     auto change = [this, current, to = request.scope, preset](wxString& note) -> json {
         // Matches selected_scope(): the combo lists the scopes in enum order.
         m_scope->SetSelection(int(to));
+        // A settings context read in one scope says nothing about another.
+        m_held_settings.clear();
         invalidate_proposal();
         note = m_tool_summary = wxString::Format(_L("Switched the edit scope to %s."), scope_label(to));
         json result           = {{"status", "switched"},
@@ -1698,23 +2192,249 @@ bool AIPrintAssistantPanel::request_scope(const AI::ChatToolCall& call)
     return true;
 }
 
-// ask_user: one decision as buttons, each option with what it gains and what it costs.
+// An option box as it looks unselected and selected. It has a background of its own, so that
+// it reads as something to choose, and takes the accent when it is the one selected. The
+// box's own window colour stays the card's: that is what shows outside its rounded corners.
+void AIPrintAssistantPanel::paint_option(StaticBox* box, bool selected)
+{
+    const wxColour fill(selected ? "#E5F0EE" : "#F8F8F8");
+    box->SetBorderWidth(selected ? 2 : 1);
+    box->SetBorderColor(StateColor(wxColour(selected ? "#009688" : "#DBDBDB")));
+    box->SetBackgroundColor(StateColor(fill));
+    std::function<void(wxWindow*)> inside = [&](wxWindow* window) {
+        for (auto& item : m_theme_bindings)
+            if (item.window.get() == window)
+                item.background = fill;
+        window->SetBackgroundColour(assistant_color(fill));
+        for (auto& block : m_texts)
+            if (block.label == window) {
+                block.fill  = fill;
+                block.width = -1;
+            }
+        window->Refresh();
+        for (auto* child : window->GetChildren())
+            inside(child);
+    };
+    for (auto* child : box->GetChildren())
+        inside(child);
+    box->Refresh();
+}
+
+// Clicking an option box selects it; the card's Confirm button answers with the selected one.
+void AIPrintAssistantPanel::select_option(size_t serial, size_t option)
+{
+    if (!m_confirmation || m_confirmation->serial != serial || option >= m_confirmation->options.size())
+        return;
+    m_confirmation->selected = option;
+    Freeze();
+    for (size_t i = 0; i < m_confirmation->options.size(); ++i)
+        if (auto* box = m_confirmation->options[i].get())
+            paint_option(box, i == option);
+    if (m_confirmation->confirm)
+        m_confirmation->confirm->Enable();
+    layout_chat(false);
+    Thaw();
+    if (option < m_confirmation->marks.size())
+        show_marks(m_confirmation->marks[option], true);
+}
+
+// The marks of the selected option at full strength and the others faded, in the editor and in
+// the sliced preview, which share a camera. turn_view brings them into sight: from below when
+// all of them face down.
+void AIPrintAssistantPanel::show_marks(const std::vector<size_t>& which, bool turn_view)
+{
+    for (auto* canvas : {m_plater->get_view3D_canvas3D(), m_plater->get_preview_canvas3D()})
+        if (canvas != nullptr)
+            canvas->emphasize_surface_marks(which);
+    if (!turn_view || which.empty() || !m_confirmation)
+        return;
+    const bool below = std::all_of(which.begin(), which.end(),
+                                   [&](size_t mark) { return mark < m_confirmation->undersides.size() && m_confirmation->undersides[mark]; });
+    // On the plain model: in the sliced view the lines and the legend are in the way of a mark.
+    if (m_plater->is_preview_shown()) {
+        wxGetApp().mainframe->select_tab(size_t(MainFrame::tp3DEditor));
+        m_plater->select_view_3D("3D");
+    }
+    if (auto* canvas = m_plater->get_view3D_canvas3D(); canvas != nullptr)
+        canvas->look_at_surface_marks(which, below);
+    for (auto* canvas : {m_plater->get_view3D_canvas3D(), m_plater->get_preview_canvas3D()})
+        if (canvas != nullptr)
+            canvas->set_as_dirty();
+}
+
+void AIPrintAssistantPanel::clear_marks()
+{
+    for (auto* canvas : {m_plater->get_view3D_canvas3D(), m_plater->get_preview_canvas3D()})
+        if (canvas != nullptr)
+            canvas->set_surface_marks({});
+}
+
+// Brings one thing in the application's window into sight and highlights it, and says in the status
+// line where it is, or why it cannot be shown.
+json AIPrintAssistantPanel::point_at(const AI::GuideStep& step, wxWindow* from, const wxRect& from_place)
+{
+    json result;
+    try {
+        result = show_app_target(*m_plater, m_highlight, step, {{"assistant_scope", m_scope}});
+    } catch (const std::exception& error) {
+        result = {{"found", false}, {"message", error.what()}};
+    }
+    if (!result.value("found", false)) {
+        // What was pointed at before is not what this step is about.
+        m_highlight.hide();
+        m_status->SetLabel(_L("That is not in the window as it is now."));
+    } else if (!result.value("framed", true))
+        m_status->SetLabel(_L("Its page is open, but the setting is not shown there now."));
+    else if (result.contains("where"))
+        m_status->SetLabel(wxString::Format(_L("Shown: %s"), from_utf8(result["where"].get<std::string>())));
+    else
+        m_status->SetLabel(_L("Shown in the window."));
+    // An arrow from what was pressed to what is now highlighted.
+    if (result.value("found", false) && result.value("framed", true)) {
+        if (from != nullptr)
+            m_highlight.point_from(from, m_body);
+        else if (!from_place.IsEmpty())
+            m_highlight.point_from(from_place);
+    }
+    script_event({{"event", "pointed_at"}, {"kind", step.kind}, {"id", step.id}, {"object_id", step.object_id}, {"result", result},
+                  {"frame", {m_highlight.shown().x, m_highlight.shown().y, m_highlight.shown().width, m_highlight.shown().height}},
+                  {"veil", m_highlight.veil_state()}});
+    return result;
+}
+
+// show_in_app: the steps as a card, each with the button that points at its target. The first
+// one that exists is shown at once: the user asked where it is.
+json AIPrintAssistantPanel::show_guide(const AI::ChatToolCall& call)
+{
+    const auto guide = AI::parse_guide(call.arguments);
+    // What the steps show under a short heading: a title of any length wraps, a heading does not.
+    auto* card = add_card(guide.steps.size() == 1 ? _L("Where it is") : _L("Step by step"));
+    add_text(card, "**" + from_utf8(guide.title) + "**");
+    add_rule(card);
+    json steps = json::array();
+    bool       shown = false;
+    size_t     found = 0, targets = 0;
+    // The Show button of each step, where it has one.
+    std::vector<wxWindow*> buttons(guide.steps.size(), nullptr);
+    for (size_t i = 0; i < guide.steps.size(); ++i) {
+        const auto& step = guide.steps[i];
+        // A note is told in words and points at nothing: it has no button, and is not missing either.
+        const bool note  = step.kind == "note";
+        auto       check = note ? json{{"found", false}} : check_app_target(*m_plater, step, {{"assistant_scope", m_scope}});
+        const bool there = check.value("found", false);
+        found += there ? 1 : 0;
+        targets += note ? 0 : 1;
+        if (i > 0)
+            add_rule(card);
+        // Its number, what to do there, and the button that shows where.
+        auto* row    = new wxBoxSizer(wxHORIZONTAL);
+        auto* number = add_label(card, wxString::Format("%d", int(i + 1)), Label::Head_13, true);
+        row->Add(number, 0, wxALIGN_TOP | wxTOP, FromDIP(2));
+        row->AddSpacer(FromDIP(10));
+        int   beside = number->GetBestSize().x + FromDIP(10);
+        auto* text   = add_text(card, from_utf8(step.text));
+        // add_text put it in the card with a gap under it; it belongs on the line with the rest.
+        card->GetSizer()->Detach(text);
+        card->GetSizer()->Remove(int(card->GetSizer()->GetItemCount()) - 1);
+        row->Add(text, 1, wxALIGN_TOP);
+        auto& block = m_texts.back();
+        if (there) {
+            auto* show = assistant_button(card, _L("Show"), false, "ai_locate");
+            show->SetToolTip(_L("Show where this is"));
+            show->Bind(wxEVT_BUTTON, [this, step, show](wxCommandEvent&) { point_at(step, show); });
+            buttons[i] = show;
+            row->AddSpacer(FromDIP(8));
+            row->Add(show, 0, wxALIGN_TOP);
+            beside += show->GetBestSize().x + FromDIP(8);
+        }
+        block.inset = beside;
+        card->GetSizer()->Add(row, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(10));
+        card->GetSizer()->AddSpacer(FromDIP(there || note ? 8 : 2));
+        if (!there && !note)
+            card->GetSizer()->Add(add_label(card, _L("This is not in the window of this version."), Label::Body_12, true), 0,
+                                  wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(10));
+        json item = note ? json{{"kind", "note"}, {"shown", "as text, without a button"}} : json{{"kind", step.kind}, {"id", step.id}, {"found", there}};
+        if (!there && check.contains("message"))
+            item["message"] = check["message"];
+        if (there && !shown) {
+            shown = true;
+            const auto pointed = point_at(step, buttons[i]);
+            if (pointed.contains("where"))
+                item["where"] = pointed["where"];
+            if (!pointed.value("framed", true) && pointed.contains("message"))
+                item["message"] = pointed["message"];
+        }
+        steps.push_back(std::move(item));
+    }
+    m_tool_summary = from_utf8(guide.title);
+    script_event({{"event", "guide"}, {"title", guide.title}, {"steps", steps}});
+    layout_chat();
+    // A scripted run that keeps pictures presses every step and keeps one of each.
+    if (m_script && m_script->script.contains("screenshots") && m_script->script["screenshots"].is_string()) {
+        const auto prefix = m_script->script["screenshots"].get<std::string>() + "_guide" + std::to_string(++m_script->guides);
+        save_screenshots(prefix, true);
+        // The pictures let the event loop run, and the run's own timer with it: it is not to take
+        // the pause for the end of the turn.
+        const bool stepping  = std::exchange(m_script->stepping, true);
+        bool       flown     = false;
+        for (size_t i = 0; i < guide.steps.size() && m_script; ++i) {
+            if (guide.steps[i].kind == "note")
+                continue;
+            const auto pointed = point_at(guide.steps[i], buttons[i]);
+            if (!pointed.value("found", false))
+                continue;
+            // The first arrow of a card is let fly to its end, so that the record has one whole flight.
+            if (!flown && m_highlight.arrow_due()) {
+                flown = true;
+                for (const auto until = wxGetLocalTimeMillis() + 4500; m_script && m_highlight.arrow_due() && wxGetLocalTimeMillis() < until;) {
+                    wxYield();
+                    wxMilliSleep(5);
+                }
+            }
+            const auto path = prefix + "_step" + std::to_string(i + 1) + ".png";
+            if (guide.steps[i].kind == "tool") {
+                // The 3D view is not in a picture of the window: its own frame, with the veil painted on.
+                auto* canvas = m_plater->get_view3D_canvas3D();
+                if (canvas != nullptr && canvas->save_frame(path) && m_highlight.veiled() && canvas->get_wxglcanvas() != nullptr) {
+                    wxBitmap frame(wxImage(from_utf8(path), wxBITMAP_TYPE_PNG));
+                    if (frame.IsOk()) {
+                        {
+                            wxMemoryDC dc(frame);
+                            wxGCDC     paint(dc);
+                            const auto colour = m_highlight.veil_colour();
+                            const auto veil   = wxRect(m_highlight.shown()).Inflate(FromDIP(2));
+                            paint.SetPen(*wxTRANSPARENT_PEN);
+                            paint.SetBrush(wxBrush(wxColour(colour.Red(), colour.Green(), colour.Blue(), (unsigned char) m_highlight.veil_strength())));
+                            paint.DrawRectangle(canvas->get_wxglcanvas()->ScreenToClient(veil.GetPosition()), veil.GetSize());
+                            paint_arrow(paint, canvas->get_wxglcanvas()->ClientToScreen(wxPoint(0, 0)));
+                        }
+                        frame.SaveFile(from_utf8(path), wxBITMAP_TYPE_PNG);
+                    }
+                }
+            } else {
+                // A page scrolls to its setting once the events of going there have run.
+                wxYield();
+                m_highlight.refresh();
+                save_pointing(path);
+            }
+        }
+        if (m_script)
+            m_script->stepping = stepping;
+    }
+    return {{"status", found == targets ? "shown" : found ? "shown_in_part" : "nothing_found"},
+            {"steps", std::move(steps)},
+            {"note", "The user sees the steps as a card with a Show button each; the first was shown at once."}};
+}
+
+// ask_user: one decision. Each option is a box to select, with what it gains on one line and
+// what it costs on the next; the first is the one the assistant recommends and starts
+// selected. Nothing is answered until the user presses Confirm.
 bool AIPrintAssistantPanel::ask_user(const AI::ChatToolCall& call)
 {
-    const auto            question = AI::parse_user_question(call.arguments);
-    wxString              options;
-    std::vector<wxString> buttons;
-    for (size_t i = 0; i < question.options.size(); ++i) {
-        const auto& option = question.options[i];
-        const auto  letter = wxString(wxUniChar(int('A' + i)));
-        options += wxString::Format("- **%s. %s**\n", letter, from_utf8(option.label));
-        options += "  " + wxString::Format(_L("Gains: %s"), from_utf8(option.gain)) + "\n";
-        options += "  " + wxString::Format(_L("Costs: %s"), from_utf8(option.cost)) + "\n";
-        buttons.push_back(wxString::Format("%s. %s", letter, from_utf8(option.label)));
-    }
-    buttons.push_back(_L("Something else"));
+    const auto   question = AI::parse_user_question(call.arguments);
     Confirmation confirmation;
     confirmation.call    = call;
+    confirmation.serial  = ++m_confirmations;
     confirmation.stopped = {{"status", "stopped"}, {"message", "The user stopped the assistant without choosing."}};
     confirmation.answer  = [this, question](size_t choice, wxString& note) -> json {
         if (choice >= question.options.size()) {
@@ -1722,12 +2442,157 @@ bool AIPrintAssistantPanel::ask_user(const AI::ChatToolCall& call)
             return {{"status", "other"},
                     {"message", "The user wants none of these options. Ask them in one short sentence what they would like instead."}};
         }
-        const auto letter = wxString(wxUniChar(int('A' + choice)));
-        note = m_tool_summary = wxString::Format(_L("You chose %s. %s"), letter, from_utf8(question.options[choice].label));
+        note = m_tool_summary = wxString::Format(_L("You chose: %s"), from_utf8(question.options[choice].label));
         return {{"status", "answered"}, {"choice", question.options[choice].label}, {"option", choice + 1}};
     };
-    ask(std::move(confirmation), _L("Your decision"), {"**" + from_utf8(question.question) + "**", options}, buttons,
-        _L("The assistant is waiting for your decision."));
+    // The places the options are about, each in a colour of its own on the model and on its
+    // options. A place the features do not report, or on an object that has changed since, gets no mark.
+    std::vector<std::string>                                marked;
+    std::vector<std::pair<indexed_triangle_set, ColorRGBA>> meshes;
+    confirmation.marks.assign(question.options.size(), {});
+    std::string object_id = question.object_id;
+    if (object_id.empty())
+        if (auto* plate = m_plater->get_partplate_list().get_curr_plate())
+            if (const auto objects = plate->get_objects_on_this_plate(); objects.size() == 1)
+                object_id = std::to_string(objects.front()->id().id);
+    for (size_t i = 0; i < question.options.size(); ++i)
+        for (const auto& id : question.options[i].feature_ids) {
+            auto at = size_t(std::find(marked.begin(), marked.end(), id) - marked.begin());
+            if (at == marked.size()) {
+                bool underside = false;
+                auto mesh      = marked.size() < MARK_COLOURS.size() ? ai_feature_mark(*m_plater, object_id, id, &underside) : indexed_triangle_set{};
+                if (mesh.indices.empty())
+                    continue;
+                ColorRGBA colour;
+                decode_color(MARK_COLOURS[marked.size()], colour);
+                meshes.emplace_back(std::move(mesh), colour);
+                marked.push_back(id);
+                confirmation.undersides.push_back(underside);
+            }
+            confirmation.marks[i].push_back(at);
+        }
+    if (marked.empty())
+        confirmation.marks.clear();
+    auto* card = add_card(_L("Your decision"));
+    add_text(card, "**" + from_utf8(question.question) + "**");
+    if (!marked.empty())
+        add_text(card, _L("Each colour is a place marked on the model. Click an option to turn the view to its place."), true);
+    std::vector<std::string> labels, located;
+    for (size_t i = 0; i < question.options.size(); ++i) {
+        const auto& option = question.options[i];
+        auto*       box    = new StaticBox(card);
+        box->SetCornerRadius(FromDIP(6));
+        style_window(box);
+        box->SetSizer(new wxBoxSizer(wxVERTICAL));
+        // The colours of its places, its name, which wraps in a narrow sidebar, and the mark of the recommended one.
+        auto* head   = new wxBoxSizer(wxHORIZONTAL);
+        int   beside = 0;
+        if (i < confirmation.marks.size() && !confirmation.marks[i].empty()) {
+            std::vector<wxColour> colours;
+            for (size_t mark : confirmation.marks[i])
+                colours.emplace_back(MARK_COLOURS[mark]);
+            auto* dots = new ColourDots(box, std::move(colours));
+            head->Add(dots, 0, wxALIGN_TOP | wxTOP | wxRIGHT, FromDIP(4));
+            beside += dots->GetMinSize().x + FromDIP(4);
+        }
+        auto* name = add_text(box, "**" + from_utf8(option.label) + "**");
+        // add_text put it in the box with a gap under it; it belongs on the line with the rest.
+        box->GetSizer()->Detach(name);
+        box->GetSizer()->Remove(int(box->GetSizer()->GetItemCount()) - 1);
+        head->Add(name, 1, wxALIGN_TOP);
+        if (i == 0) {
+            auto* tag = add_label(box, _L("Recommended"), Label::Body_12, true);
+            head->AddSpacer(FromDIP(8));
+            head->Add(tag, 0, wxALIGN_TOP | wxTOP, FromDIP(3));
+            beside += tag->GetBestSize().x + FromDIP(8);
+        }
+        m_texts.back().inset = beside;
+        box->GetSizer()->Add(head, 0, wxEXPAND | wxALL, FromDIP(10));
+        add_text(box, wxString(L"✓  ") + from_utf8(option.gain));
+        add_text(box, wxString(L"−  ") + from_utf8(option.cost), true);
+        // A button for each setting the option is about, which shows where that setting is. A key
+        // that is no setting of this build gets none.
+        wxWrapSizer* places = nullptr;
+        for (const auto& key : option.setting_keys) {
+            const auto* def = print_config_def.get(key);
+            if (def == nullptr)
+                continue;
+            if (places == nullptr)
+                places = new wxWrapSizer(wxHORIZONTAL);
+            auto* where = assistant_button(box, setting_title(key, *def), false, "ai_locate");
+            where->SetToolTip(_L("Show where this setting is"));
+            where->Bind(wxEVT_BUTTON, [this, key, where, object_id = question.object_id](wxCommandEvent&) { point_at({"setting", key, object_id, {}}, where); });
+            places->Add(where, 0, wxRIGHT | wxBOTTOM, FromDIP(6));
+            located.push_back(key);
+        }
+        if (places != nullptr)
+            box->GetSizer()->Add(places, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(10));
+        box->GetSizer()->AddSpacer(FromDIP(4));
+        card->GetSizer()->Add(box, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(10));
+        paint_option(box, i == 0);
+        // The whole box selects its option, while this is the question that is waiting. Its buttons do their own work.
+        std::function<void(wxWindow*)> clickable = [&](wxWindow* window) {
+            if (dynamic_cast<Button*>(window) != nullptr)
+                return;
+            window->SetCursor(wxCursor(wxCURSOR_HAND));
+            window->Bind(wxEVT_LEFT_UP, [this, i, serial = confirmation.serial](wxMouseEvent& event) {
+                event.Skip();
+                CallAfter([this, i, serial] { select_option(serial, i); });
+            });
+            for (auto* child : window->GetChildren())
+                clickable(child);
+        };
+        clickable(box);
+        confirmation.options.emplace_back(box);
+        labels.push_back(option.label);
+    }
+    auto* confirm = assistant_button(card, _L("Confirm"), true);
+    confirm->Bind(wxEVT_BUTTON, [this, serial = confirmation.serial](wxCommandEvent&) {
+        if (m_confirmation && m_confirmation->serial == serial && m_confirmation->selected)
+            answer_confirmation(*m_confirmation->selected);
+    });
+    confirmation.buttons.emplace_back(confirm);
+    confirmation.confirm = confirm;
+    if (!question.options.empty())
+        confirmation.selected = 0;
+    else
+        confirm->Disable();
+    auto* other = activity_button(card, _L("Something else"));
+    other->Bind(wxEVT_BUTTON, [this, count = question.options.size()](wxCommandEvent&) { answer_confirmation(count); });
+    confirmation.buttons.emplace_back(other);
+    auto* actions = new wxBoxSizer(wxHORIZONTAL);
+    actions->Add(confirm, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(12));
+    actions->Add(other, 0, wxALIGN_CENTER_VERTICAL);
+    card->GetSizer()->Add(actions, 0, wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(10));
+    labels.push_back(to_utf8(_L("Something else")));
+    auto* outcome = add_label(card, wxEmptyString, Label::Body_12, true);
+    outcome->Hide();
+    card->GetSizer()->Add(outcome, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(10));
+    confirmation.outcome = outcome;
+    // What the model was shown to arrive at these options, for whoever wants to check it.
+    if (const auto measured = measurements_text(); !measured.empty()) {
+        add_rule(card);
+        add_details(card, _L("The measurements behind this"), [this, measured](wxPanel* content) { add_text(content, measured); });
+    }
+    m_confirmation       = std::move(confirmation);
+    if (!marked.empty()) {
+        for (auto* canvas : {m_plater->get_view3D_canvas3D(), m_plater->get_preview_canvas3D()})
+            if (canvas != nullptr)
+                canvas->set_surface_marks(meshes);
+        // The option that starts selected shows its places; the view is left where the user has it.
+        show_marks(m_confirmation->marks.front(), false);
+    }
+    if (m_script) {
+        m_script->buttons = labels;
+        json texts        = json::array({question.question});
+        for (const auto& option : question.options)
+            texts.push_back(option.label + " | gains: " + option.gain + " | costs: " + option.cost);
+        script_event({{"event", "card"}, {"title", to_utf8(_L("Your decision"))}, {"texts", std::move(texts)}, {"buttons", labels}, {"marked", marked}, {"located", located}});
+    }
+    update_activity(_L("Waiting for your answer..."));
+    set_busy(true);
+    m_status->SetLabel(_L("The assistant is waiting for your decision."));
+    layout_chat();
     return true;
 }
 
@@ -1789,6 +2654,14 @@ void AIPrintAssistantPanel::record_tool_result(const AI::ChatToolCall& call, jso
     }
     m_history.push_back(std::move(message));
     add_tool_card(call, result, failed);
+    if (m_script) {
+        script_look("during " + call.name);
+        // The whole result is in the history; here only what tells the calls apart.
+        json event = {{"event", "tool"}, {"name", call.name}, {"arguments", call.arguments}, {"failed", failed}};
+        if (failed || result.dump().size() <= 600)
+            event["result"] = result;
+        script_event(std::move(event));
+    }
 }
 
 // A cached feature report answers at once; otherwise poll_features records the
@@ -1815,6 +2688,7 @@ json AIPrintAssistantPanel::features_result(AIFeatureDetection& detection)
         name.Replace("_", " ");
         m_tool_summary += wxString::Format("%s%d %s", m_tool_summary.empty() ? "" : ", ", count.get<int>(), name);
     }
+    m_last_features = result;
     return result;
 }
 
@@ -1886,8 +2760,13 @@ void AIPrintAssistantPanel::poll_slice()
         const auto call = m_slice->call;
         m_slice.reset();
         if (result.value("status", "") == "sliced") {
+            note_slice(result);
             const int seconds = int(result.value("estimated_time_seconds", 0.0));
             m_tool_summary    = wxString::Format(_L("Estimated print time: %dh %02dm"), seconds / 3600, seconds / 60 % 60);
+            if (result.contains("compared_with_previous_slice")) {
+                const int before = int(result["compared_with_previous_slice"]["estimated_time_seconds"].value("before", 0.0));
+                m_tool_summary += " " + wxString::Format(_L("(was %dh %02dm)"), before / 3600, before / 60 % 60);
+            }
             if (const size_t warnings = result["print_warnings"].size() + result["warnings"].size())
                 m_tool_summary += "\n" + wxString::Format(_L("Slicing warnings: %d"), int(warnings));
         } else
@@ -2136,6 +3015,18 @@ void AIPrintAssistantPanel::abandon_tools()
         for (const auto& button : m_confirmation->buttons)
             if (button)
                 button->Disable();
+        if (!m_confirmation->marks.empty())
+            clear_marks();
+        for (const auto& option : m_confirmation->options)
+            if (auto* box = option.get()) {
+                paint_option(box, false);
+                std::function<void(wxWindow*)> plain = [&](wxWindow* window) {
+                    window->SetCursor(wxNullCursor);
+                    for (auto* child : window->GetChildren())
+                        plain(child);
+                };
+                plain(box);
+            }
         m_confirmation.reset();
     }
     if (m_features) {
@@ -2160,7 +3051,9 @@ void AIPrintAssistantPanel::abandon_tools()
 
 void AIPrintAssistantPanel::begin_preview()
 {
-    const auto id = ai_model_context(*m_plater, false).id;
+    const auto id = project_id(false, "before own edit");
+    m_held_contexts.sync(id);
+    m_held_settings.sync(id);
     if (m_preview && m_preview->pending()) {
         m_preview->verify(id);
         return;
@@ -2186,7 +3079,7 @@ void AIPrintAssistantPanel::begin_preview()
 // and Undo still steps back through them.
 void AIPrintAssistantPanel::end_preview_if_edited()
 {
-    if (!m_preview || m_preview->current(ai_model_context(*m_plater, false).id))
+    if (!m_preview || m_preview->current(project_id(false, "preview check")))
         return;
     const bool pending = m_preview->pending(), shown = m_preview->steps() > 0;
     m_preview.reset();
@@ -2205,12 +3098,17 @@ void AIPrintAssistantPanel::end_preview_if_edited()
 
 void AIPrintAssistantPanel::record_preview()
 {
-    m_preview->record(ai_model_context(*m_plater, false).id);
+    const auto id = note_project("after own edit");
+    m_preview->record(id);
+    m_held_contexts.edited(id);
+    m_held_settings.edited(id);
+    script_event({{"event", "own_edit"}, {"project", id}});
     m_last_tool_result = {{"status", "preview_updated"},
                           {"visible_in_slicer", true},
                           {"committed", false},
                           {"preview_steps", m_preview->steps()},
-                          {"next", "Continue all remaining requested steps using fresh context. Do not wait for Apply."}};
+                          {"next", "Continue all remaining requested steps; do not wait for Apply. The context IDs you hold stay "
+                                   "valid after this edit."}};
     update_preview();
     m_status->SetLabel(_L("Preview updated. Apply keeps it; Dismiss removes it."));
 }
@@ -2312,8 +3210,15 @@ void AIPrintAssistantPanel::display_proposal(AI::Proposal proposal, const t_conf
 {
     ModelObject* object  = nullptr;
     const auto   context = current_context(&object, proposal.object_id);
-    if (proposal.context_id != context.id || proposal.object_id != context.public_context.at("object_id"))
-        throw std::runtime_error("These settings changed. Read get_print_context again before continuing.");
+    if (proposal.context_id != context.id || proposal.object_id != context.public_context.at("object_id")) {
+        // The refusal carries the ID as it is worked out here, so the next try matches it whatever made
+        // the one that was sent differ.
+        m_refusal = {{"settings_context",
+                      {{"context_id", context.id}, {"object_id", context.public_context.at("object_id")}, {"edit_scope", AI::scope_name(context.scope)}}}};
+        throw std::runtime_error("That settings context ID does not match the settings as they are now. The current one is attached as "
+                                 "settings_context: repeat the change with its context_id and object_id, after get_print_context if you "
+                                 "need the current values.");
+    }
     if (proposal.outcome != "propose_changes") {
         m_last_tool_result = {{"status", "no_changes"}};
         m_tool_summary     = from_utf8(proposal.explanation);
@@ -2360,10 +3265,83 @@ void AIPrintAssistantPanel::display_proposal(AI::Proposal proposal, const t_conf
                    {"changes", std::move(changes)}});
     // The same changes where the user sees them without opening the activity:
     // values, the reason for each and what the setting does.
-    auto* card = add_card(_L("Settings changed in the preview"));
-    add_text(card, change_list(context, proposal, transaction.changed_keys) +
-                       (context.scope != AI::Scope::Object ? "\n" + _L("This preview affects the edited preset and objects that use it.") :
-                                                             wxString()));
+    // A row per setting, with its values as the settings tabs show them; the keys, the stored
+    // values and the slicer's own description are behind the line at the bottom.
+    // One card for the turn: a second change to the same object or preset is folded into it.
+    const auto& keys   = transaction.changed_keys;
+    const auto  target = std::string(AI::scope_name(context.scope)) + ":" + (context.scope == AI::Scope::Object ? proposal.object_id : std::string());
+    if (!m_turn_settings || !m_turn_settings->card || m_turn_settings->target != target) {
+        m_turn_settings.emplace();
+        m_turn_settings->target    = target;
+        m_turn_settings->object_id = context.scope == AI::Scope::Object ? context.public_context.value("object_id", std::string()) : std::string();
+        m_turn_settings->where  = context.scope != AI::Scope::Object ? _L("In the shared preset, for every object that uses it") :
+                                  object                             ? wxString::Format(_L("On %s only"), from_utf8(object->name)) :
+                                                                       _L("On this object only");
+    }
+    auto& turn = *m_turn_settings;
+    for (const auto& key : keys) {
+        auto row = turn.rows.find(key);
+        if (row == turn.rows.end()) {
+            turn.keys.push_back(key);
+            row                = turn.rows.emplace(key, TurnSettings::Row{}).first;
+            row->second.before = AI::setting_value(context.effective, key);
+        }
+        row->second.after = AI::setting_value(proposal.changes, key);
+        if (const auto note = proposal.notes.find(key); note != proposal.notes.end()) {
+            row->second.why    = from_utf8(note->second.why);
+            row->second.effect = note->second.impact == "small" ? _L("Small effect on the print") :
+                                 note->second.impact == "large" ? _L("Large effect on the print") :
+                                                                  _L("Medium effect on the print");
+        }
+    }
+    turn.details += (turn.details.empty() ? wxString() : wxString("\n---\n\n")) + change_list(context, proposal, keys);
+    show_turn_settings();
+}
+
+// The turn's settings card, built again from everything the turn has changed so far. A setting
+// that is back at the value the turn found is not a change: it is named in one line instead.
+void AIPrintAssistantPanel::show_turn_settings()
+{
+    auto&                    turn = *m_turn_settings;
+    std::vector<std::string> changed;
+    wxString                 undone;
+    for (const auto& key : turn.keys) {
+        if (turn.rows.at(key).after != turn.rows.at(key).before)
+            changed.push_back(key);
+        else
+            undone += (undone.empty() ? wxString() : wxString(", ")) + setting_title(key, *print_config_def.get(key));
+    }
+    const auto title = changed.empty()     ? _L("No settings changed") :
+                       changed.size() == 1 ? _L("1 setting changed") :
+                                             wxString::Format(_L("%d settings changed"), int(changed.size()));
+    wxPanel* card = turn.card.get();
+    Freeze();
+    if (card == nullptr) {
+        card      = add_card(title);
+        turn.card = card;
+    } else {
+        forget_texts(card);
+        card->GetSizer()->Clear(true);
+        card->GetSizer()->Add(add_label(card, title, Label::Head_13), 0, wxEXPAND | wxALL, FromDIP(10));
+        // Below whatever the turn has shown since, a decision for one: the changes follow what led to them.
+        m_messages->Detach(card);
+        m_messages->Add(card, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(10));
+    }
+    card->GetSizer()->Add(add_label(card, turn.where, Label::Body_12, true), 0, wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(10));
+    for (const auto& key : changed) {
+        const auto* def = print_config_def.get(key);
+        const auto& row = turn.rows.at(key);
+        add_setting_row(card, setting_title(key, *def), readable_setting_value(*def, row.before), readable_setting_value(*def, row.after),
+                        row.why, row.effect, [this, key, object_id = turn.object_id](wxWindow* button) { point_at({"setting", key, object_id, {}}, button); });
+    }
+    if (!undone.empty()) {
+        add_rule(card);
+        card->GetSizer()->AddSpacer(FromDIP(8));
+        add_text(card, wxString::Format(_L("Tried and put back: %s"), undone), true);
+    }
+    add_rule(card);
+    add_details(card, _L("What these settings do"), [this, text = turn.details](wxPanel* content) { add_text(content, text); });
+    Thaw();
     layout_chat();
 }
 
@@ -2388,8 +3366,50 @@ void AIPrintAssistantPanel::check_change_notes(const AI::Proposal& proposal) con
 
 void AIPrintAssistantPanel::display_model_operation(AI::ModelOperation operation)
 {
-    if (operation.context_id != ai_model_context(*m_plater).id)
-        throw std::runtime_error("The model, selection or filaments changed. Read get_model_context again before proposing an edit.");
+    if (const auto current = project_id(true, "edit check"); operation.context_id != current) {
+        // An id that only the assistant's own edits have made old still names a project it knows.
+        const auto state = project_id(false, "edit check");
+        if (m_script)
+            script_event({{"event", "old_context_id"},
+                          {"sent", operation.context_id},
+                          {"current", current},
+                          {"project", state},
+                          {"held_for_project", m_held_contexts.state()},
+                          {"held", m_held_contexts.ids()},
+                          {"current_again", ai_model_context(*m_plater).id},
+                          {"project_again", ai_model_context(*m_plater, false).id}});
+        m_held_contexts.sync(state);
+        const bool held = m_held_contexts.holds(operation.context_id);
+        script_event({{"event", "old_context_id_verdict"}, {"accepted", held}});
+        if (!held) {
+            // For whoever reads the log afterwards: which pieces of the project differ from what the
+            // assistant last read or left.
+            AI::ContextParts now;
+            ai_model_context(*m_plater, false, &now);
+            const auto  changes = AI::changed_context_parts(m_known_parts, now);
+            std::string named;
+            for (size_t i = 0; i < changes.size() && i < 12; ++i)
+                named += "\n  " + changes[i]["piece"].get<std::string>() + ": " + changes[i]["before"].dump() + " -> " + changes[i]["after"].dump();
+            BOOST_LOG_TRIVIAL(warning) << "Print assistant: refused model context ID " << operation.context_id << " (current " << current
+                                       << ", project " << state << "). Pieces of the project changed since the assistant last read or "
+                                       << "edited it: " << changes.size() << named;
+            script_event({{"event", "context_id_refused"}, {"pieces", changes.size()}, {"changes", changes}});
+            // The refusal carries the project as it is, and its id is good for the next try.
+            auto fresh = ai_model_context(*m_plater);
+            m_held_contexts.issue(fresh.id, note_project("refusal"));
+            if (m_script)
+                m_script->model_id = fresh.id;
+            m_refusal = {{"model_context", std::move(fresh.data)}};
+            throw std::runtime_error(
+                m_pending && operation.context_id == m_pending->id ?
+                    "That is a print-settings context ID, which a model edit does not take. The current model context is attached: "
+                    "repeat the edit with its context_id." :
+                    "That context ID does not match the project as it is now: the models, settings or filaments were changed outside "
+                    "this conversation, or the ID is of another kind. The current model context is attached: check that the IDs and "
+                    "sizes you rely on still hold, then repeat the edit with its context_id.");
+        }
+        operation.context_id = current;
+    }
     std::unique_ptr<AI::PreparedModelEdit> prepared;
     if (operation.operation != "open_editor" && operation.operation != "native_action") {
         wxBusyCursor busy;
@@ -2737,6 +3757,211 @@ void AIPrintAssistantPanel::commit(ModelObject& object, DynamicPrintConfig confi
 // Every change the assistant previewed in this conversation is kept in memory
 // with its values and reasons, so a run can be compared with another run or
 // with an expert's settings. It leaves the application only through this export.
+// Notes a plate's slice and gives the result its comparison with the slice noted
+// before, and with the first one of the conversation when that is another.
+void AIPrintAssistantPanel::note_slice(json& result)
+{
+    const int  plate = result.value("plate_index", -1);
+    const auto id    = result.value("slice_id", std::string());
+    if (plate < 0 || id.empty())
+        return;
+    const auto last = m_last_slices.find(plate);
+    if (last != m_last_slices.end() && last->second.value("slice_id", std::string()) == id)
+        return;
+    // How high the plate's objects stand: a print that got lower because an object was turned or
+    // scaled has lost nothing.
+    double objects_height = 0.;
+    if (auto* current = m_plater->get_partplate_list().get_curr_plate())
+        for (const auto* object : current->get_objects_on_this_plate())
+            for (size_t i = 0; i < object->instances.size(); ++i)
+                objects_height = std::max(objects_height, object->instance_bounding_box(i).max.z());
+    result["objects_height_mm"] = std::round(objects_height * 100.) / 100.;
+    if (last != m_last_slices.end()) {
+        result["compared_with_previous_slice"] = AI::compare_slices(last->second, result);
+        const auto& first = m_first_slices.at(plate);
+        if (first.value("slice_id", std::string()) != last->second.value("slice_id", std::string()))
+            result["compared_with_first_slice"] = AI::compare_slices(first, result);
+    }
+    json noted = {{"slice_id", id}, {"plate_index", plate}};
+    for (const char* key : {"estimated_time_seconds", "filament_volume_mm3", "estimated_layer_count", "printed_height_mm", "objects_height_mm"})
+        noted[key] = result.value(key, 0.);
+    // For the cost card: the filament's weight where its density is known, and the time by kind of line.
+    double mass = 0.;
+    for (const auto& filament : result.value("filaments", json::array()))
+        mass += filament.value("estimated_mass_g", 0.);
+    noted["filament_mass_g"]      = mass;
+    noted["time_by_role_seconds"] = result.value("time_by_role_seconds", json::array());
+    m_first_slices.emplace(plate, noted);
+    m_last_slices[plate] = noted;
+    // The first slice of a turn is what its changes are measured against.
+    if (!m_turn_slice)
+        m_turn_slice = std::move(noted);
+    else if (m_turn_slice->value("plate_index", -1) == plate && m_turn_slice->value("slice_id", std::string()) != id)
+        show_cost(*m_turn_slice, noted);
+}
+
+namespace {
+wxString exact_duration(double seconds)
+{
+    const long total = std::lround(seconds);
+    return wxString::Format("%d:%02d:%02d", int(total / 3600), int(total % 3600 / 60), int(total % 60));
+}
+wxString signed_number(double value, const wxString& unit)
+{
+    const auto text = plain_number(std::round(value * 10.) / 10.);
+    return (value > 0. && text != "0" ? wxString("+") : wxString()) + text + unit;
+}
+} // namespace
+
+// What the turn's changes cost, in three numbers a beginner can read, with every
+// number the two slices gave behind a line for whoever wants them. A later slice
+// in the same turn fills the same card again.
+void AIPrintAssistantPanel::show_cost(const json& before, const json& after)
+{
+    const double time_before = before.value("estimated_time_seconds", 0.), time_after = after.value("estimated_time_seconds", 0.);
+    const double mass_before = before.value("filament_mass_g", 0.), mass_after = after.value("filament_mass_g", 0.);
+    const double volume_before = before.value("filament_volume_mm3", 0.), volume_after = after.value("filament_volume_mm3", 0.);
+    const double height_after = after.value("printed_height_mm", 0.);
+    const bool   by_mass      = mass_before > 0. && mass_after > 0.;
+    const auto   filament     = [&](double mass, double volume) {
+        return by_mass ? plain_number(std::round(mass * 10.) / 10.) + " g" : plain_number(std::round(volume / 100.) / 10.) + wxString(L" cm³");
+    };
+    const auto comparison = AI::compare_slices(before, after);
+    const bool lost       = !comparison["attention"].empty();
+
+    wxPanel* card = m_cost_card.get();
+    Freeze();
+    if (card == nullptr) {
+        card        = add_card(_L("What it costs"));
+        m_cost_card = card;
+    } else {
+        forget_texts(card);
+        card->GetSizer()->Clear(true);
+        card->GetSizer()->Add(add_label(card, _L("What it costs"), Label::Head_13), 0, wxEXPAND | wxALL, FromDIP(10));
+        // Below whatever the turn has shown since: the cost follows the changes it is the cost of.
+        m_messages->Detach(card);
+        m_messages->Add(card, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(10));
+    }
+    auto* tiles = new wxBoxSizer(wxHORIZONTAL);
+    auto  tile  = [&](const wxString& name, const wxString& value, const wxString& change, bool worse) {
+        auto* box = new StaticBox(card);
+        box->SetCornerRadius(FromDIP(6));
+        box->SetBackgroundColor(StateColor(wxColour("#F8F8F8")));
+        box->SetBorderColor(StateColor(wxColour("#F8F8F8")));
+        style_window(box, wxColour("#F8F8F8"));
+        box->SetSizer(new wxBoxSizer(wxVERTICAL));
+        box->GetSizer()->Add(add_label(box, name, Label::Body_12, true), 0, wxLEFT | wxRIGHT | wxTOP, FromDIP(8));
+        box->GetSizer()->Add(add_label(box, value, Label::Head_15), 0, wxLEFT | wxRIGHT | wxTOP, FromDIP(8));
+        auto* note = add_label(box, change, Label::Body_12, true);
+        if (worse)
+            style_window(note, wxColour("#F8F8F8"), wxColour("#FF842D"));
+        box->GetSizer()->Add(note, 0, wxALL, FromDIP(8));
+        tiles->Add(box, 1, wxEXPAND | (tiles->IsEmpty() ? 0 : wxLEFT), FromDIP(6));
+    };
+    const double more_time = time_after - time_before;
+    tile(_L("Print time"), duration_text(time_after),
+         std::abs(more_time) < 30. ? _L("No change") : wxString(more_time > 0. ? L"+" : L"−") + duration_text(more_time), more_time >= 30.);
+    const double more = by_mass ? mass_after - mass_before : (volume_after - volume_before) / 1000.;
+    tile(_L("Filament"), filament(mass_after, volume_after),
+         std::abs(more) < 0.05 ? _L("No change") : signed_number(more, by_mass ? wxString(" g") : wxString(L" cm³")), more >= 0.05);
+    tile(_L("Printed height"), plain_number(std::round(height_after * 10.) / 10.) + " mm",
+         lost ? wxString::Format(_L("%s mm lost"), plain_number(std::round(-comparison["printed_height_mm"].value("change", 0.) * 100.) / 100.)) :
+                _L("Nothing lost"),
+         lost);
+    card->GetSizer()->Add(tiles, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(10));
+    card->GetSizer()->Add(add_label(card,
+                                    wxString::Format(_L("Before these changes: %s, %s"), duration_text(time_before),
+                                                     filament(mass_before, volume_before)),
+                                    Label::Body_12, true),
+                          0, wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(10));
+
+    // Every number of the two slices, for whoever wants them.
+    wxString table = "| | " + _L("Before") + " | " + _L("After") + " | " + _L("Change") + " |\n|---|---|---|---|\n";
+    auto     row   = [&](const wxString& name, const wxString& a, const wxString& b, const wxString& change) {
+        table += "| " + name + " | " + a + " | " + b + " | " + change + " |\n";
+    };
+    const auto percent = [](double a, double b) { return a > 0. ? " (" + signed_number((b - a) / a * 100., "%") + ")" : wxString(); };
+    row(_L("Print time"), exact_duration(time_before), exact_duration(time_after),
+        wxString(more_time < 0. ? L"−" : L"+") + exact_duration(std::abs(more_time)) + percent(time_before, time_after));
+    if (by_mass)
+        row(_L("Filament, g"), plain_number(std::round(mass_before * 100.) / 100.), plain_number(std::round(mass_after * 100.) / 100.),
+            signed_number(mass_after - mass_before, "") + percent(mass_before, mass_after));
+    row(_L("Filament, mm³"), plain_number(volume_before), plain_number(volume_after),
+        signed_number(volume_after - volume_before, "") + percent(volume_before, volume_after));
+    row(_L("Layers"), plain_number(before.value("estimated_layer_count", 0.)), plain_number(after.value("estimated_layer_count", 0.)),
+        signed_number(after.value("estimated_layer_count", 0.) - before.value("estimated_layer_count", 0.), ""));
+    row(_L("Printed height, mm"), plain_number(before.value("printed_height_mm", 0.)), plain_number(height_after),
+        signed_number(height_after - before.value("printed_height_mm", 0.), ""));
+    // Where the time goes, by kind of line: the kinds that take the most now, and what they took before.
+    std::map<std::string, std::pair<double, double>> roles;
+    for (const auto& item : before.value("time_by_role_seconds", json::array()))
+        roles[item.value("role", std::string())].first = item.value("seconds", 0.);
+    for (const auto& item : after.value("time_by_role_seconds", json::array()))
+        roles[item.value("role", std::string())].second = item.value("seconds", 0.);
+    std::vector<std::pair<std::string, std::pair<double, double>>> ordered(roles.begin(), roles.end());
+    std::sort(ordered.begin(), ordered.end(), [](const auto& a, const auto& b) {
+        return std::max(a.second.first, a.second.second) > std::max(b.second.first, b.second.second);
+    });
+    if (!ordered.empty()) {
+        table += "\n**" + _L("Time by kind of line") + "**\n\n| | " + _L("Before") + " | " + _L("After") + " | " + _L("Change") + " |\n|---|---|---|---|\n";
+        for (size_t i = 0; i < ordered.size() && i < 10; ++i) {
+            const auto [a, b] = ordered[i].second;
+            row(from_utf8(ordered[i].first), exact_duration(a), exact_duration(b),
+                wxString(b < a ? L"−" : L"+") + exact_duration(std::abs(b - a)));
+        }
+    }
+    add_rule(card);
+    add_details(card, _L("All the numbers"), [this, table](wxPanel* content) { add_text(content, table); });
+    Thaw();
+    script_event({{"event", "cost_card"},
+                  {"print_time", to_utf8(duration_text(time_after))},
+                  {"filament", to_utf8(filament(mass_after, volume_after))},
+                  {"lost", lost},
+                  {"before", before.value("slice_id", std::string())},
+                  {"after", after.value("slice_id", std::string())}});
+    layout_chat();
+}
+
+// The feature report's support advice as tables: what a decision about supports rests on.
+wxString AIPrintAssistantPanel::measurements_text() const
+{
+    if (!m_last_features.is_object() || !m_last_features.contains("advice") || !m_last_features["advice"].contains("supports"))
+        return {};
+    const auto& supports = m_last_features["advice"]["supports"];
+    wxString    text;
+    if (supports.contains("because") && !supports["because"].empty()) {
+        text += "**" + _L("Why supports are advised") + "**\n\n| " + _L("Feature") + " | " + _L("Reason") + " | " + _L("Measured") + " | " +
+                _L("Limit") + " |\n|---|---|---|---|\n";
+        for (const auto& item : supports["because"]) {
+            const auto reason = item.value("reason", std::string());
+            text += "| " + from_utf8(item.value("feature", std::string())) + " | " +
+                    (reason == "overhang_steeper_than_deg" ? _L("Overhang, degrees from vertical") :
+                     reason == "bridge_longer_than_mm"     ? _L("Bridge span, mm") :
+                                                             _L("Starts in mid-air")) +
+                    " | " + (item.contains("value") ? plain_number(item["value"].get<double>()) : wxString(L"—")) + " | " +
+                    (item.contains("limit") ? plain_number(item["limit"].get<double>()) : wxString(L"—")) + " |\n";
+        }
+        if (supports.contains("more_reasons"))
+            text += "\n" + wxString::Format(_L("And %d more of the same kinds."), supports["more_reasons"].get<int>()) + "\n";
+    }
+    if (supports.contains("touches") && !supports["touches"].empty()) {
+        text += "\n**" + _L("Undersides supports would mark") + "**\n\n| " + _L("Feature") + " | " + _L("Area, mm²") + " | " +
+                _L("Height, mm") + " | " + _L("Kept clean by") + " |\n|---|---|---|---|\n";
+        for (const auto& item : supports["touches"]) {
+            const auto height = item.value("height_mm", json::array({0., 0.}));
+            text += "| " + from_utf8(item.value("feature", std::string())) + " | " + plain_number(item.value("area_mm2", 0.)) + " | " +
+                    level_range(height.at(0).get<double>(), height.at(1).get<double>()) + " | " +
+                    (item.value("keep_clean", std::string()) == "turn_the_object" ? _L("Turning the object") : _L("Blocking supports there")) +
+                    " |\n";
+        }
+    }
+    if (supports.contains("small_overhangs_not_counted"))
+        text += "\n" + wxString::Format(_L("%d overhangs are too small to need support and are not counted."),
+                                        supports["small_overhangs_not_counted"].get<int>()) +
+                "\n";
+    return text;
+}
+
 void AIPrintAssistantPanel::record_change(json entry)
 {
     entry["time"]     = to_utf8(wxDateTime::Now().FormatISOCombined());
@@ -2840,11 +4065,452 @@ void AIPrintAssistantPanel::import_proposal()
     }
 }
 
+// A script is a JSON object: record, the file the run is written to; turns, each a prompt and the
+// answers to its cards in order (a button's number from 0, or words from its label; the first
+// button when none is given); project, a project file to open first, or models, files to add to a
+// new project; and optionally scope, apply, save_project, limit_seconds, trace_ids and quit. A turn
+// may give calls, a list of tool calls with name and arguments, in place of a prompt: they run in
+// order with no provider, which makes a run repeat exactly.
+void AIPrintAssistantPanel::run_script(const std::string& path)
+{
+    ScriptRun run;
+    try {
+        wxFile file(from_u8(path));
+        if (!file.IsOpened() || file.Length() <= 0 || file.Length() > 1024 * 1024)
+            throw std::runtime_error("the file cannot be read");
+        std::string text(size_t(file.Length()), '\0');
+        if (file.Read(text.data(), text.size()) != text.size())
+            throw std::runtime_error("the file cannot be read");
+        run.script = json::parse(text);
+        if (!run.script.is_object() || !run.script.contains("record") || !run.script["record"].is_string() ||
+            !run.script.contains("turns") || !run.script["turns"].is_array() || run.script["turns"].empty())
+            throw std::runtime_error("it needs record, the file to write, and turns");
+        for (const auto& turn : run.script["turns"])
+            if (!turn.is_object() || !((turn.contains("prompt") && turn["prompt"].is_string()) || (turn.contains("calls") && turn["calls"].is_array())))
+                throw std::runtime_error("every turn needs a prompt, or calls to run without a provider");
+    } catch (const std::exception& error) {
+        BOOST_LOG_TRIVIAL(error) << "Print assistant script " << path << ": " << error.what();
+        return;
+    }
+    run.since = run.step_since = std::chrono::steady_clock::now();
+    m_script                   = std::move(run);
+    m_script_timer.tick        = [this] { script_tick(); };
+    m_script_timer.Start(500);
+}
+
+std::string AIPrintAssistantPanel::project_id(bool selection, const char* where)
+{
+    auto id = ai_model_context(*m_plater, selection).id;
+    if (m_script && m_script->script.value("trace_ids", false))
+        script_event({{"event", "id"}, {"where", where}, {"selection", selection}, {"id", id}});
+    return id;
+}
+
+std::string AIPrintAssistantPanel::note_project(const char* where)
+{
+    AI::ContextParts parts;
+    auto             id = ai_model_context(*m_plater, false, &parts).id;
+    m_known_parts       = std::move(parts);
+    if (m_script && m_script->script.value("trace_ids", false))
+        script_event({{"event", "id"}, {"where", where}, {"selection", false}, {"id", id}});
+    return id;
+}
+
+// The settings context just read is held under its object, so that an id read for one
+// object does not pass for another.
+void AIPrintAssistantPanel::hold_settings_context(const std::string& project)
+{
+    if (m_pending)
+        m_held_settings.issue((m_pending->object_id.valid() ? std::to_string(m_pending->object_id.id) : std::string()) + ":" + m_pending->id,
+                              project);
+}
+
+// A settings context id that only the assistant's own edits have made old is as good as the
+// current one: the proposal goes on with the current id.
+void AIPrintAssistantPanel::renew_settings_context(AI::Proposal& proposal)
+{
+    try {
+        const auto context = current_context(nullptr, proposal.object_id);
+        if (proposal.context_id == context.id)
+            return;
+        m_held_settings.sync(project_id(false, "settings check"));
+        const bool held = m_held_settings.holds(proposal.object_id + ":" + proposal.context_id);
+        script_event({{"event", "old_settings_id"}, {"accepted", held}});
+        if (held)
+            proposal.context_id = context.id;
+        else if (m_pending) {
+            // For whoever reads the log afterwards: what differs between the settings context the
+            // assistant last read and the one its change is checked against.
+            json        fields = json::array();
+            const auto& read   = m_pending->public_context;
+            const auto& now    = context.public_context;
+            auto        brief  = [](const json& value) { return value.dump().substr(0, 240); };
+            for (auto it = now.begin(); it != now.end(); ++it)
+                if (it.key() != "plate_context" && (!read.contains(it.key()) || read[it.key()] != it.value()))
+                    fields.push_back({{"field", it.key()}, {"read", read.contains(it.key()) ? brief(read[it.key()]) : "(none)"}, {"now", brief(it.value())}});
+            for (auto it = read.begin(); it != read.end(); ++it)
+                if (!now.contains(it.key()))
+                    fields.push_back({{"field", it.key()}, {"read", brief(it.value())}, {"now", "(none)"}});
+            json details = {{"event", "settings_id_refused"},
+                            {"sent", proposal.context_id},
+                            {"read", m_pending->id},
+                            {"now", context.id},
+                            {"fields", std::move(fields)},
+                            {"inherited_settings", m_pending->inherited.diff(context.inherited)},
+                            {"object_settings", m_pending->overrides.diff(context.overrides)}};
+            BOOST_LOG_TRIVIAL(warning) << "Print assistant: refused settings context ID. " << details.dump().substr(0, 3000);
+            script_event(std::move(details));
+        }
+    } catch (const std::exception&) {
+        // display_proposal says what is wrong with the proposal.
+    }
+}
+
+// The next call of a turn given as tool calls. Arguments may name what only the run knows:
+// "$model" is the model context id last given, "$settings" the settings context id last read,
+// "$object" the first object on the plate and "$instance" that object's first instance.
+void AIPrintAssistantPanel::replay_next()
+{
+    auto&       run   = *m_script;
+    const auto& calls = run.script["turns"][run.turn]["calls"];
+    if (run.call == 0) {
+        // What a turn does before its first request.
+        end_preview_if_edited();
+        invalidate_proposal();
+        m_pending.reset();
+        try {
+            m_pending = current_context(nullptr, {}, true);
+        } catch (const std::exception&) {}
+        if (m_welcome)
+            m_welcome->Hide();
+        m_turn_slice.reset();
+        m_cost_card  = nullptr;
+        m_turn_settings.reset();
+        run.model_id = project_id(true, "turn start");
+        m_held_contexts.issue(run.model_id, note_project("turn start"));
+        hold_settings_context(m_held_contexts.state());
+        script_event({{"event", "context_id_given"}, {"with", "the turn"}, {"id", run.model_id}, {"project", m_held_contexts.state()}});
+        begin_activity();
+    }
+    if (run.call >= calls.size()) {
+        run.replaying = false;
+        finish_activity(_L("Activity"), true);
+        set_busy(false);
+        m_status->SetLabel(m_preview && m_preview->pending() ? _L("Preview ready. Apply keeps it; Dismiss removes it.") : _L("Ready"));
+        layout_chat();
+        return;
+    }
+    const auto& call      = calls[run.call];
+    json        arguments = call.value("arguments", json::object());
+    std::string object, instance;
+    if (auto* plate = m_plater->get_partplate_list().get_curr_plate())
+        if (const auto objects = plate->get_objects_on_this_plate(); !objects.empty()) {
+            object = std::to_string(objects.front()->id().id);
+            if (!objects.front()->instances.empty())
+                instance = std::to_string(objects.front()->instances.front()->id().id);
+        }
+    const std::function<void(json&)> fill = [&](json& value) {
+        if (value.is_string()) {
+            const auto& text = value.get_ref<const std::string&>();
+            if (text == "$model")
+                value = run.model_id;
+            else if (text == "$settings")
+                value = m_pending ? m_pending->id : std::string();
+            else if (text == "$object")
+                value = object;
+            else if (text == "$instance")
+                value = instance;
+        } else if (value.is_structured())
+            for (auto& item : value)
+                fill(item);
+    };
+    fill(arguments);
+    m_tool_queue.push_back(AI::ChatToolCall{"replay-" + std::to_string(run.call), call.at("name").get<std::string>(), std::move(arguments)});
+    ++run.call;
+    // The queue's end asks for the next request, which in a replay sets the time of the next call.
+    run_tools();
+}
+
+void AIPrintAssistantPanel::script_event(json event)
+{
+    if (!m_script)
+        return;
+    event["at_s"] = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - m_script->since).count();
+    m_script->events.push_back(std::move(event));
+}
+
+// Notes which pieces of the project differ from the last look.
+void AIPrintAssistantPanel::script_look(const std::string& when)
+{
+    if (!m_script)
+        return;
+    AI::ContextParts parts;
+    const auto       project = ai_model_context(*m_plater, false, &parts).id;
+    if (m_script->has_parts) {
+        auto changes = AI::changed_context_parts(m_script->parts, parts);
+        if (!changes.empty() || project != m_script->project) {
+            const auto count = changes.size();
+            if (count > 40)
+                changes.erase(changes.begin() + 40, changes.end());
+            script_event({{"event", "project_changed"}, {"when", when}, {"pieces", count}, {"project", project}, {"changes", std::move(changes)}});
+        }
+    }
+    m_script->parts     = std::move(parts);
+    m_script->project   = project;
+    m_script->has_parts = true;
+}
+
+void AIPrintAssistantPanel::script_tick()
+{
+    // A step that opens a native dialog runs the event loop, and with it this timer.
+    if (!m_script || m_script->stepping)
+        return;
+    m_script->stepping = true;
+    try {
+        auto&      run     = *m_script;
+        const auto now     = std::chrono::steady_clock::now();
+        const auto waited  = std::chrono::duration_cast<std::chrono::milliseconds>(now - run.step_since).count();
+        const auto& turns  = run.script["turns"];
+        if (std::chrono::duration_cast<std::chrono::seconds>(now - run.since).count() > run.script.value("limit_seconds", 1800)) {
+            finish_script("timed_out");
+        } else if (!run.loaded) {
+            // The window settles first: presets, the plate and the canvas finish loading after start-up.
+            if (waited >= 4000) {
+                if (run.script.contains("project"))
+                    m_plater->load_project(from_u8(run.script["project"].get<std::string>()));
+                else if (run.script.contains("models"))
+                    m_plater->load_files(run.script["models"].get<std::vector<std::string>>(), LoadStrategy::LoadModel, false);
+                if (run.script.contains("scope"))
+                    for (const auto scope : {AI::Scope::Object, AI::Scope::Process, AI::Scope::Filament})
+                        if (run.script["scope"] == AI::scope_name(scope))
+                            m_scope->SetSelection(int(scope));
+                run.loaded     = true;
+                run.step_since = std::chrono::steady_clock::now();
+            }
+        } else if (m_confirmation) {
+            size_t choice = 0;
+            if (const auto& turn = turns[std::min(run.turn, turns.size() - 1)]; turn.contains("answers") && run.answer < turn["answers"].size()) {
+                const auto& wanted = turn["answers"][run.answer];
+                if (wanted.is_number_unsigned())
+                    choice = wanted.get<size_t>();
+                else if (wanted.is_string())
+                    for (size_t i = 0; i < run.buttons.size(); ++i)
+                        if (boost::algorithm::icontains(run.buttons[i], wanted.get<std::string>())) {
+                            choice = i;
+                            break;
+                        }
+            }
+            ++run.answer;
+            // The card as it waits, before the answer changes it.
+            if (run.script.contains("screenshots") && run.script["screenshots"].is_string()) {
+                const auto prefix = run.script["screenshots"].get<std::string>() + "_ask" + std::to_string(run.answer);
+                save_screenshots(prefix, true);
+                // And the model as each option shows it, when the options mark places on it.
+                if (!m_confirmation->marks.empty()) {
+                    // The view that is showing, which selecting an option can change.
+                    const auto frame = [&](const std::string& path) {
+                        if (auto* canvas = m_plater->get_current_canvas3D(); canvas != nullptr)
+                            canvas->save_frame(path);
+                    };
+                    frame(prefix + "_view.png");
+                    const auto serial = m_confirmation->serial;
+                    for (size_t i = 0; i < m_confirmation->marks.size() && m_confirmation; ++i)
+                        if (!m_confirmation->marks[i].empty()) {
+                            select_option(serial, i);
+                            frame(prefix + "_view_option" + std::to_string(i + 1) + ".png");
+                        }
+                }
+            }
+            script_event({{"event", "answer"}, {"choice", choice}, {"button", choice < run.buttons.size() ? run.buttons[choice] : ""}});
+            answer_confirmation(choice);
+        } else if (busy()) {
+            // The assistant is working.
+        } else if (run.replaying) {
+            if (now >= run.next_at)
+                replay_next();
+        } else if (run.sent) {
+            script_look("at the end of the turn");
+            script_event({{"event", "turn_end"}, {"turn", run.turn}, {"status", to_utf8(m_status->GetLabel())}});
+            run.sent = false;
+            run.answer = 0;
+            ++run.turn;
+            run.step_since = now;
+        } else if (waited >= 2000) {
+            if (run.turn >= turns.size())
+                finish_script("finished");
+            else if (turns[run.turn].contains("calls")) {
+                script_look("before the turn");
+                run.sent      = true;
+                run.replaying = true;
+                run.call      = 0;
+                replay_next();
+            } else if (m_key.empty())
+                finish_script("no_api_key");
+            else {
+                script_look("before the turn");
+                m_prompt->SetValue(from_u8(turns[run.turn]["prompt"].get<std::string>()));
+                run.sent = true;
+                request_proposal();
+            }
+        }
+    } catch (const std::exception& error) {
+        finish_script(std::string("failed: ") + error.what());
+    }
+    if (m_script)
+        m_script->stepping = false;
+}
+
+// The arrow as it is when it lands, painted into a picture whose top left corner is at origin on
+// the screen: the arrow has a window of its own, which a picture of another window leaves out.
+void AIPrintAssistantPanel::paint_arrow(wxDC& dc, const wxPoint& origin)
+{
+    wxRect     place;
+    const auto arrow = m_highlight.arrow_picture(&place);
+    if (arrow.IsOk())
+        dc.DrawBitmap(wxBitmap(arrow), place.GetPosition() - origin, true);
+}
+
+// The window the highlight is in as it draws itself, with the veil painted on at its place: the
+// veil is a window of its own, which a picture of the window does not include.
+bool AIPrintAssistantPanel::save_pointing(const std::string& path)
+{
+#ifdef _WIN32
+    auto* top = m_highlight.window();
+    if (top == nullptr || m_highlight.shown().IsEmpty())
+        top = wxGetTopLevelParent(this);
+    // A tinted line is in the window of the group that draws it, which may be a settings dialog.
+    if (auto* tinted = m_highlight.tinted(); tinted != nullptr)
+        top = wxGetTopLevelParent(tinted);
+    const auto window = static_cast<HWND>(top->GetHWND());
+    ::RedrawWindow(window, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW | RDW_ALLCHILDREN);
+    // A settings page puts its fields in place as it paints: the highlight is where the field is after that.
+    wxYield();
+    m_highlight.refresh();
+    script_event({{"event", "frame_at"}, {"frame", {m_highlight.shown().x, m_highlight.shown().y, m_highlight.shown().width, m_highlight.shown().height}}});
+    RECT bounds;
+    ::GetWindowRect(window, &bounds);
+    wxBitmap picture(bounds.right - bounds.left, bounds.bottom - bounds.top, 24);
+    {
+        wxMemoryDC dc(picture);
+        ::PrintWindow(window, static_cast<HDC>(dc.GetHDC()), 0);
+        if (const auto veil = m_highlight.shown(); !veil.IsEmpty() && m_highlight.veiled()) {
+            // The veil as it is at its strongest, painted on where it lies.
+            const auto colour = m_highlight.veil_colour();
+            wxGCDC     paint(dc);
+            paint.SetPen(*wxTRANSPARENT_PEN);
+            paint.SetBrush(wxBrush(wxColour(colour.Red(), colour.Green(), colour.Blue(), (unsigned char) m_highlight.veil_strength())));
+            paint.DrawRectangle(wxRect(veil).Inflate(FromDIP(2)).GetPosition() - wxPoint(bounds.left, bounds.top),
+                                wxRect(veil).Inflate(FromDIP(2)).GetSize());
+        }
+        wxGCDC paint(dc);
+        paint_arrow(paint, wxPoint(bounds.left, bounds.top));
+    }
+    return picture.SaveFile(from_utf8(path), wxBITMAP_TYPE_PNG);
+#else
+    (void) path;
+    return false;
+#endif
+}
+
+// Saves the panel as pictures, one per screenful of the transcript from the top, or of its
+// last two screenfuls only, and says how many: what a scripted run leaves for whoever checks
+// how the cards look.
+int AIPrintAssistantPanel::save_screenshots(const std::string& prefix, bool end_only)
+{
+#ifdef _WIN32
+    layout_chat(false);
+    int unit_x = 0, unit_y = 0;
+    m_body->GetScrollPixelsPerUnit(&unit_x, &unit_y);
+    const int page  = std::max(1, m_body->GetClientSize().y - FromDIP(40));
+    const int total = m_body->GetVirtualSize().y;
+    // The transcript alone: the header and the composer around it are the same on every page.
+    const auto panel = static_cast<HWND>(m_body->GetHWND());
+    const auto size  = m_body->GetClientSize();
+    int        count = 0;
+    for (int top = end_only ? std::max(0, total - 2 * page) : 0; top < total && count < 16; top += page) {
+        m_body->Scroll(-1, unit_y > 0 ? top / unit_y : 0);
+        ::RedrawWindow(panel, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW | RDW_ALLCHILDREN);
+        wxBitmap picture(size.x, size.y, 24);
+        {
+            // The window's own picture, without the compositor: that one comes back black while
+            // a screen saver runs or the display is off, which is when unattended runs happen.
+            wxMemoryDC dc(picture);
+            ::PrintWindow(panel, static_cast<HDC>(dc.GetHDC()), 0);
+        }
+        if (picture.SaveFile(from_utf8(prefix + "_" + std::to_string(count + 1) + ".png"), wxBITMAP_TYPE_PNG))
+            ++count;
+    }
+    return count;
+#else
+    (void) prefix;
+    return 0;
+#endif
+}
+
+void AIPrintAssistantPanel::finish_script(const std::string& status)
+{
+    if (!m_script)
+        return;
+    m_script_timer.Stop();
+    const auto script = m_script->script;
+    json       record = {{"status", status}, {"provider", AI::provider_info(m_provider).name}, {"model", m_model}, {"script", script}};
+    try {
+        if (script.value("apply", false) && !busy() && m_preview && m_preview->pending() && m_preview->steps() > 0)
+            accept_preview();
+        else if (script.value("dismiss", false) && !busy() && m_preview && m_preview->pending())
+            record["dismissed"] = restore_preview(true);
+        if (script.contains("save_project")) {
+            const auto saved        = m_plater->export_3mf(boost::filesystem::path(from_u8(script["save_project"].get<std::string>()).ToStdWstring()),
+                                                           SaveStrategy::Silence | SaveStrategy::SplitModel | SaveStrategy::ShareMesh);
+            record["project_saved"] = saved >= 0;
+        }
+        record["project"] = ai_model_context(*m_plater).data;
+    } catch (const std::exception& error) {
+        record["finish_error"] = error.what();
+    }
+    if (script.contains("screenshots") && script["screenshots"].is_string()) {
+        try {
+            // The panel as the user sees it, then with every details line opened.
+            const auto prefix = script["screenshots"].get<std::string>();
+            int        shots  = save_screenshots(prefix);
+            for (const auto& toggle : m_detail_toggles)
+                if (toggle) {
+                    wxCommandEvent press(wxEVT_BUTTON, toggle->GetId());
+                    press.SetEventObject(toggle.get());
+                    toggle->GetEventHandler()->ProcessEvent(press);
+                }
+            shots                 += save_screenshots(prefix + "_open");
+            record["screenshots"] = shots;
+        } catch (const std::exception& error) {
+            record["screenshot_error"] = error.what();
+        }
+    }
+    record["slices"] = json::object();
+    for (const auto& [plate, slice] : m_last_slices)
+        record["slices"][std::to_string(plate)] = {{"first", m_first_slices.at(plate)}, {"last", slice}};
+    record["events"]  = std::move(m_script->events);
+    record["changes"] = m_change_record;
+    record["history"] = m_history;
+    m_script.reset();
+    const auto text = record.dump(1, ' ', false, json::error_handler_t::replace);
+    wxFile     file(from_u8(script["record"].get<std::string>()), wxFile::write);
+    if (!file.IsOpened() || file.Write(text.data(), text.size()) != text.size())
+        BOOST_LOG_TRIVIAL(error) << "Print assistant script: could not write the record.";
+    file.Close();
+    if (script.value("quit", true)) {
+        if (busy())
+            cancel_request();
+        // A forced close asks nothing about the unsaved test project.
+        wxGetApp().CallAfter([] { wxGetApp().mainframe->Close(true); });
+    }
+}
+
 } // namespace
 wxWindow* create_ai_print_assistant(wxWindow* parent, Plater* plater, std::function<void()> close)
 {
     return new AIPrintAssistantPanel(parent, plater, std::move(close));
 }
+void run_ai_print_assistant_script(wxWindow* panel, const std::string& path) { static_cast<AIPrintAssistantPanel*>(panel)->run_script(path); }
 void suspend_ai_print_assistant(wxWindow* panel) { static_cast<AIPrintAssistantPanel*>(panel)->suspend(); }
 void update_ai_print_assistant_theme(wxWindow* panel)
 {

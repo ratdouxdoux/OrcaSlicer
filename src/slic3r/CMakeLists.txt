@@ -16,6 +16,10 @@ set(SLIC3R_GUI_SOURCES
     GUI/3DScene.hpp
     GUI/AIPrintAssistantDialog.cpp
     GUI/AIPrintAssistantDialog.hpp
+    GUI/AIAppGuide.cpp
+    GUI/AIAppGuide.hpp
+    GUI/AIAppPointer.cpp
+    GUI/AIAppPointer.hpp
     GUI/AIModelTools.cpp
     GUI/AIModelTools.hpp
     GUI/AboutDialog.cpp
@@ -644,6 +648,8 @@ set(SLIC3R_GUI_SOURCES
     Utils/AIPrintAssistantCredentials.hpp
     Utils/AIChatMarkdown.cpp
     Utils/AIChatMarkdown.hpp
+    Utils/AIPointerPath.cpp
+    Utils/AIPointerPath.hpp
     Utils/AIPrintAssistantProvider.hpp
     Utils/Http.cpp
     Utils/Http.hpp

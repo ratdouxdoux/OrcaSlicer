@@ -19,6 +19,11 @@ void           validate_gcode_query(const nlohmann::json& arguments);
 // Call only on a completed, current result. The GUI owns freshness/lifecycle checks.
 std::string    slice_identity(const GCodeProcessorResult& result, int plate_index);
 nlohmann::json summarize_slice(const GCodeProcessorResult& result, int plate_index, const nlohmann::json& arguments);
+// What changed between two slice summaries of one plate, for judging the edits
+// made in between: print time, filament, layer count and the height that is
+// actually printed, each before and after. `attention` names what the edits
+// lost, such as a top that is no longer printed.
+nlohmann::json compare_slices(const nlohmann::json& before, const nlohmann::json& after);
 // Reads only the indexed window of the application's slice, never a model-supplied path.
 nlohmann::json read_slice_gcode(std::istream& file, const GCodeProcessorResult& result, int plate_index, const nlohmann::json& arguments);
 

@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <istream>
 #include <limits>
 #include <set>
@@ -118,6 +119,37 @@ std::string slice_identity(const GCodeProcessorResult& result, int plate_index)
            "/lines:" + std::to_string(result.lines_ends.size());
 }
 
+json compare_slices(const json& before, const json& after)
+{
+    json       out    = {{"previous_slice_id", before.value("slice_id", std::string())}};
+    const auto change = [&](const char* key) {
+        const double a = before.value(key, 0.), b = after.value(key, 0.);
+        json         item = {{"before", a}, {"after", b}, {"change", std::round((b - a) * 100.) / 100.}};
+        if (a > 0.)
+            item["change_percent"] = std::round((b - a) / a * 1000.) / 10.;
+        out[key] = std::move(item);
+        return b - a;
+    };
+    change("estimated_time_seconds");
+    change("filament_volume_mm3");
+    const double layers = change("estimated_layer_count");
+    const double height = change("printed_height_mm");
+    // When the objects themselves stand lower, turned or scaled since, a lower print has lost nothing.
+    const double objects = before.value("objects_height_mm", 0.) > 0. && after.value("objects_height_mm", 0.) > 0. ? change("objects_height_mm") : 0.;
+    out["attention"]     = json::array();
+    // Less than a layer is rounding; more is geometry that is no longer printed. Lower objects
+    // account for their own drop, to within a few layers of rounding.
+    if (height < -0.01 && (objects > -0.01 || height < objects - 0.3)) {
+        char text[64];
+        std::snprintf(text, sizeof(text), "%.2f", -height);
+        std::string note = std::string("The top ") + text + " mm that the previous slice printed is not printed any more";
+        if (layers < 0.)
+            note += " (" + std::to_string(int(-layers)) + " layers fewer)";
+        out["attention"].push_back(note + ". A change made since that slice removed geometry from the print: find it, undo it and slice again.");
+    }
+    return out;
+}
+
 json summarize_slice(const GCodeProcessorResult& result, int plate_index, const json& args)
 {
     validate_slice_query(args);
@@ -161,6 +193,16 @@ json summarize_slice(const GCodeProcessorResult& result, int plate_index, const 
         out["filaments"].push_back(std::move(filament));
     }
     out["tool_numbering"] = "Zero-based G-code tool numbers (T0, T1, ...).";
+    // The highest point that is extruded and the filament of all tools: what
+    // compare_slices sets against another slice.
+    double top = 0., used = 0.;
+    for (const auto& move : result.moves)
+        if (move.type == EMoveType::Extrude && std::isfinite(move.position.z()))
+            top = std::max(top, double(move.position.z()));
+    for (const auto& [tool, volume] : stats.total_volumes_per_extruder)
+        used += volume;
+    out["printed_height_mm"]   = std::round(top * 100.) / 100.;
+    out["filament_volume_mm3"] = std::round(used);
     if (result.conflict_result) {
         const auto& conflict     = *result.conflict_result;
         out["toolpath_conflict"] = {{"first_object", utf8(conflict._objName1)},

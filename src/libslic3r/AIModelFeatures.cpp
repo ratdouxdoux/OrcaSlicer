@@ -29,8 +29,9 @@ using json = nlohmann::json;
 constexpr double FLAT_TOLERANCE = PI / 180.;
 // Edges at least this sharp are corners the seam placer snaps to.
 constexpr double SHARP_ANGLE = SeamPlacer::sharp_angle_snapping_threshold;
-// PrusaSlicer's hard-coded small-perimeter radius. Orca slows no small perimeters
-// while small_perimeter_threshold is 0, its default.
+// PrusaSlicer's hard-coded small-perimeter radius: what counts as a small section,
+// whatever small_perimeter_threshold is set to. The report then stays good when the
+// assistant sets that threshold to the value the report advises.
 constexpr double DEFAULT_SMALL_PERIMETER_R = 6.5;
 // Offset that keeps points off the surface they were sampled from.
 constexpr double SURFACE_EPSILON = 0.005;
@@ -836,7 +837,7 @@ void detect_layers(const std::vector<SliceLayer>& layers, const FeatureParams& p
 
     std::vector<Island> bridges, floating, thin, fine, small, plates, gaps;
     std::map<size_t, double> bridge_span, bridge_angle;
-    const double small_r      = p.small_perimeter_r > 0. ? p.small_perimeter_r : DEFAULT_SMALL_PERIMETER_R;
+    const double small_r      = DEFAULT_SMALL_PERIMETER_R;
     const double small_length = scale_(2. * PI * small_r);
     // Layers are independent here; collect per layer in parallel, merge in order.
     struct Found
@@ -957,6 +958,8 @@ void detect_layers(const std::vector<SliceLayer>& layers, const FeatureParams& p
             outline = std::max(outline, unscaled(small[i].shape.contour.length()));
         f.measures["longest_outline_mm"] = round_to(outline, 0.01);
         f.measures["outline_limit_mm"]   = round_to(2. * PI * small_r, 0.01);
+        // small_perimeter_threshold is a radius: a loop is small up to 2 pi times it.
+        f.measures["threshold_to_cover_mm"] = std::ceil(outline / (2. * PI) * 10.) / 10.;
         f.significance                   = f.box.size().z();
     });
     add_islands("thin_plate", plates, out, [&](ModelFeature& f, const std::vector<size_t>& group) {
@@ -1210,7 +1213,8 @@ const std::map<std::string, const char*>& definitions()
         {"floating", "Areas that start in mid-air with nothing below: they need support."},
         {"thin_wall", "Sections narrower than two outer wall lines: room for one wall loop only."},
         {"fine_detail", "Sections narrower than one outer wall line: Classic walls drop them unless detect_thin_wall is on."},
-        {"small_section", "Islands whose outline is shorter than the small-perimeter length: pins, spires and tips."},
+        {"small_section", "Islands whose outline is shorter than 40.8 mm, the loop of a 6.5 mm radius: pins, spires and tips. Whether "
+                          "their walls are slowed depends on small_perimeter_threshold, which threshold_to_cover_mm is the value for."},
         {"thin_plate", "Horizontal sections with fewer layers than the top and bottom shells together."},
         {"vertical_hole", "Holes through the slices, open at one or both ends."},
         {"cavity", "Enclosed voids, capped above and below."},
@@ -1254,7 +1258,6 @@ FeatureParams feature_params(const DynamicPrintConfig& config)
     p.layer_height       = number("layer_height", p.layer_height);
     p.first_layer_height = number("initial_layer_print_height", p.layer_height);
     p.support_angle      = number("support_threshold_angle", p.support_angle);
-    p.small_perimeter_r  = number("small_perimeter_threshold", 0.);
     p.ear_max_angle      = number("brim_ears_max_angle", p.ear_max_angle);
     p.ear_detection      = number("brim_ears_detection_length", p.ear_detection);
     p.shell_layers       = int(number("top_shell_layers", 3) + number("bottom_shell_layers", 3));
@@ -1276,11 +1279,12 @@ std::uint64_t feature_geometry_key(const ModelObject& object, size_t instance, c
     };
     // Field by field: the struct's padding bytes are indeterminate.
     const auto p = feature_params(config);
-    for (double value : {p.layer_height, p.first_layer_height, p.line_width, p.nozzle_diameter, p.support_angle, p.small_perimeter_r,
-                         p.ear_max_angle, p.ear_detection, double(p.shell_layers)})
+    for (double value : {p.layer_height, p.first_layer_height, p.line_width, p.nozzle_diameter, p.support_angle, p.ear_max_angle,
+                         p.ear_detection, double(p.shell_layers)})
         feed(&value, sizeof(value));
-    const auto matrix = object.instances[instance]->get_matrix();
-    feed(matrix.data(), sizeof(double) * 16);
+    const Transform3d placed = object.instances[instance]->get_matrix();
+    // The advice reads the name, so a renamed object is read again.
+    feed(object.name.data(), object.name.size());
     for (const auto* volume : object.volumes) {
         // Modifiers and support volumes change no detected geometry.
         if (!volume->is_model_part() && volume->type() != ModelVolumeType::NEGATIVE_VOLUME)
@@ -1289,12 +1293,18 @@ std::uint64_t feature_geometry_key(const ModelObject& object, size_t instance, c
         const auto type   = int(volume->type());
         const auto filler = volume->extruder_id();
         const auto paint  = volume->mmu_segmentation_facets.timestamp();
-        const auto part   = volume->get_matrix();
         feed(&key, sizeof(key));
         feed(&type, sizeof(type));
         feed(&filler, sizeof(filler));
         feed(&paint, sizeof(paint));
-        feed(part.data(), sizeof(double) * 16);
+        // Where the part stands in the world, to a millionth: deleting an object's last modifier
+        // moves the remaining part's own transform into the instance's and leaves the part where it was.
+        const Transform3d world = placed * volume->get_matrix();
+        for (int row = 0; row < 3; ++row)
+            for (int column = 0; column < 4; ++column) {
+                const auto value = std::llround(world(row, column) * 1e6);
+                feed(&value, sizeof(value));
+            }
     }
     // The layer grid covers the raft, first-layer, variable-height and
     // height-range settings without naming each one.
@@ -1312,6 +1322,7 @@ FeatureReport detect_model_features(const ModelObject& object, size_t instance, 
         throw std::runtime_error("That instance no longer exists.");
     FeatureReport report;
     report.object_id    = std::to_string(object.id().id);
+    report.object_name  = object.name;
     report.instance_id  = std::to_string(object.instances[instance]->id().id);
     report.params       = feature_params(config);
     report.geometry_key = feature_geometry_key(object, instance, config);
@@ -1349,6 +1360,9 @@ FeatureReport detect_model_features(const ModelObject& object, size_t instance, 
     detect_horizontal_holes(all, test, report.params, box.size().norm(), report.features);
     detect_parts(object, inst, report.params, report.features);
     cancel();
+    report.solid.reserve(layers.size());
+    for (const auto& layer : layers)
+        report.solid.push_back({layer.z_lo, layer.z_hi, layer.solid});
     // Largest first within each kind, so IDs and truncation favour what matters.
     std::stable_sort(report.features.begin(), report.features.end(), [](const ModelFeature& a, const ModelFeature& b) {
         return a.kind != b.kind ? a.kind < b.kind : a.significance > b.significance;
@@ -1366,8 +1380,17 @@ constexpr double SUPPORT_BRIDGE_SPAN_MM = 10.; // a longer bridge gets support
 constexpr double BRIDGED_PERCENT        = 90.; // an overhang bridged this far is judged as a bridge
 constexpr double BRIM_HEIGHT_TO_BASE    = 5.;  // a part this many times taller than its narrowest base gets a brim
 constexpr double SEPARATE_PARTS_MM      = 1.;  // a brim would join first-layer islands closer than this
-constexpr double SUPPORT_MARK_AREA_MM2  = 50.; // supports leave marks worth asking about on a face this large
+constexpr double SUPPORT_MARK_AREA_MM2  = 50.; // supports leave marks worth asking about on a surface this large
 constexpr size_t MAX_ADVICE_ITEMS       = 8;
+// The slicer's own support generation leaves out an overhang it calls small (TreeSupport's
+// check_small_overhang, on by default as support_remove_small_overhang): one that vanishes when
+// shrunk by two and a half line widths. A cantilever, which reaches more than 3 mm from what
+// carries it, is supported whatever its width, and so is a small overhang that goes on for 3 mm
+// of height.
+constexpr double LEVEL_UNDERSIDE_DEG        = 89.; // from vertical: an underside this level prints in the air without support
+constexpr double SMALL_OVERHANG_LINE_WIDTHS = 2.5;
+constexpr double SMALL_OVERHANG_REACH_MM    = 3.;
+constexpr double SMALL_OVERHANG_HEIGHT_MM   = 3.;
 
 json feature_advice(const FeatureReport& report)
 {
@@ -1391,8 +1414,45 @@ json feature_advice(const FeatureReport& report)
         });
     };
 
+    // Where the object stands, for saying where on it a surface is: from its solid,
+    // or from its features when a report carries none.
+    BoundingBoxf3 whole;
+    for (const auto& slab : report.solid) {
+        if (slab.shape.empty())
+            continue;
+        const auto xy = get_extents(slab.shape);
+        whole.merge(Vec3d(unscaled<double>(xy.min.x()), unscaled<double>(xy.min.y()), slab.z_lo));
+        whole.merge(Vec3d(unscaled<double>(xy.max.x()), unscaled<double>(xy.max.y()), slab.z_hi));
+    }
+    if (!whole.defined)
+        for (const auto& feature : report.features)
+            whole.merge(feature.box);
+    // The third of the object a surface's middle lies in, seen from above: front is -Y, right is +X.
+    auto side = [&](const BoundingBoxf3& box) {
+        const Vec3d middle = box.center(), size = whole.size();
+        const char* depth  = middle.y() < whole.min.y() + size.y() / 3. ? "front" : middle.y() > whole.max.y() - size.y() / 3. ? "back" : "";
+        const char* width  = middle.x() < whole.min.x() + size.x() / 3. ? "left" : middle.x() > whole.max.x() - size.x() / 3. ? "right" : "";
+        std::string name   = depth;
+        if (*depth && *width)
+            name += " ";
+        name += width;
+        return name.empty() ? std::string("middle") : name;
+    };
+    auto above_base = [&](double z) { return std::round((z - whole.min.z()) * 10.) / 10.; };
+
+    // An overhang the slicer would leave unsupported as too small is no reason to turn supports on:
+    // on the tolerance test 22 overhangs of half a square millimetre did, and the assistant then
+    // switched the slicer's own filter off to get supports under them.
+    auto too_small = [&](const ModelFeature& feature) {
+        const Vec3d size = feature.box.size();
+        if (std::max(size.x(), size.y()) > SMALL_OVERHANG_REACH_MM || size.z() >= SMALL_OVERHANG_HEIGHT_MM)
+            return false;
+        return feature.footprint.empty() ? std::min(size.x(), size.y()) <= 2. * SMALL_OVERHANG_LINE_WIDTHS * p.line_width :
+                                           offset_ex(feature.footprint, -float(scale_(SMALL_OVERHANG_LINE_WIDTHS * p.line_width))).empty();
+    };
+
     json   because = json::array(), inside = json::array(), touches = json::array();
-    size_t more    = 0;
+    size_t more = 0, small = 0;
     auto   reason  = [&](const ModelFeature& feature, json item) {
         item["feature"] = feature.id;
         auto& list      = enclosed(feature) ? inside : because;
@@ -1405,10 +1465,23 @@ json feature_advice(const FeatureReport& report)
     for (const auto& feature : report.features) {
         const auto& m = feature.measures;
         if (feature.kind == "overhang" && m.value("needs_support", false) && m.value("bridged_percent", 0.) < BRIDGED_PERCENT) {
+            if (too_small(feature)) {
+                ++small;
+                continue;
+            }
             reason(feature, {{"reason", "overhang_steeper_than_deg"}, {"value", m.at("angle_from_vertical_deg").at(1)}, {"limit", steepest_unsupported}});
-            // Supports leave marks where they meet the part: on a large face the user may care which one.
+            // Supports leave marks where they meet the part: on a large surface the user may care which one,
+            // and has to be told which is which.
             if (m.value("area_mm2", 0.) >= SUPPORT_MARK_AREA_MM2 && !enclosed(feature) && touches.size() < MAX_ADVICE_ITEMS)
-                touches.push_back({{"feature", feature.id}, {"area_mm2", m.at("area_mm2")}});
+                // A level underside prints in the air without support, so keeping it clean means turning
+                // the object; a sloping one can go without and may sag.
+                touches.push_back({{"feature", feature.id},
+                                   {"area_mm2", m.at("area_mm2")},
+                                   {"side", side(feature.box)},
+                                   {"height_mm", {above_base(feature.box.min.z()), above_base(feature.box.max.z())}},
+                                   {"keep_clean", m.at("angle_from_vertical_deg").at(1).get<double>() >= LEVEL_UNDERSIDE_DEG ?
+                                                      "turn_the_object" :
+                                                      "block_supports"}});
         }
         else if (feature.kind == "bridge" && m.value("span_mm", 0.) > SUPPORT_BRIDGE_SPAN_MM)
             reason(feature, {{"reason", "bridge_longer_than_mm"}, {"value", m.at("span_mm")}, {"limit", SUPPORT_BRIDGE_SPAN_MM}});
@@ -1416,8 +1489,12 @@ json feature_advice(const FeatureReport& report)
             reason(feature, {{"reason", "starts_in_mid_air"}});
     }
     json supports = {{"needed", !because.empty()}, {"because", std::move(because)}};
+    if (looks_like_test_piece(report.object_name))
+        supports["test_piece"] = true;
     if (more > 0)
         supports["more_reasons"] = more;
+    if (small > 0)
+        supports["small_overhangs_not_counted"] = small;
     if (!inside.empty())
         supports["not_counted_inside_cavities"] = std::move(inside);
     if (!touches.empty())
@@ -1455,8 +1532,15 @@ json feature_advice(const FeatureReport& report)
             {"rules",
              "Fixed rules on the measures above, the same on every run. supports.needed: an overhang steeper than limit degrees from "
              "vertical that is not a bridge, a bridge longer than 10 mm, or an area that starts in mid-air; what lies inside an "
-             "enclosed cavity is not counted, because supports there cannot be removed. block_inside: cavities to keep supports "
-             "out of when supports are on. touches: faces of 50 mm2 or more that supports would mark. brim.decision: add = tall "
+             "enclosed cavity is not counted, because supports there cannot be removed, and neither is an overhang no wider than "
+             "five line widths, no longer than 3 mm and under 3 mm high, which the slicer's own support generation leaves out as "
+             "too small. block_inside: cavities to keep supports "
+             "out of when supports are on. touches: undersides of 50 mm2 or more that supports would mark, each with side, the "
+             "third of the object its middle lies in seen from above (front is -Y, right is +X), and height_mm, how far above "
+             "the object's base it starts and ends, and keep_clean, how it is kept free of marks: block_supports where it "
+             "slopes and can print without them, turn_the_object where it is level and would print in the air. test_piece: the "
+             "object's "
+             "name says it tests what the printer can do, which such a piece shows only without supports. brim.decision: add = tall "
              "for its narrowest base; avoid = a brim would join parts that "
              "must stay separate; leave = keep the brim settings as they are."}};
 }
@@ -1582,6 +1666,33 @@ void add_stack(indexed_triangle_set& its, const std::vector<FeatureSlab>& slabs,
     for (const auto& prism : prisms)
         add_prism(its, simplified(prism.shape), prism.z0, prism.z1);
 }
+
+// Every feature as slabs: its own, its footprint over its height, or its
+// bounding box. lo and hi are the heights they span.
+std::vector<FeatureSlab> group_slabs(const std::vector<const ModelFeature*>& features, bool follow, double& lo, double& hi)
+{
+    std::vector<FeatureSlab> slabs;
+    lo = std::numeric_limits<double>::max();
+    hi = std::numeric_limits<double>::lowest();
+    for (const auto* feature : features) {
+        if (!feature->box.defined)
+            throw std::runtime_error("The feature " + feature->id + " has no geometry.");
+        const double z0 = feature->box.min.z(), z1 = feature->box.max.z();
+        lo = std::min(lo, z0);
+        hi = std::max(hi, z1);
+        if (follow && !feature->slabs.empty())
+            slabs.insert(slabs.end(), feature->slabs.begin(), feature->slabs.end());
+        else if (follow && !feature->footprint.empty())
+            slabs.push_back({z0, z1, feature->footprint});
+        else {
+            const auto &a = feature->box.min, &b = feature->box.max;
+            slabs.push_back({z0, z1,
+                             {ExPolygon(Polygon{Point::new_scale(a.x(), a.y()), Point::new_scale(b.x(), a.y()), Point::new_scale(b.x(), b.y()),
+                                                Point::new_scale(a.x(), b.y())})}});
+        }
+    }
+    return slabs;
+}
 } // namespace
 
 indexed_triangle_set feature_modifier_mesh(const ModelFeature& feature, bool follow, double margin)
@@ -1607,6 +1718,461 @@ indexed_triangle_set feature_modifier_mesh(const ModelFeature& feature, bool fol
     if (its.indices.empty())
         throw std::runtime_error("The modifier mesh is empty.");
     return its;
+}
+
+indexed_triangle_set feature_modifier_mesh(const std::vector<const ModelFeature*>& features, bool follow, double margin)
+{
+    if (features.empty())
+        throw std::runtime_error("No features to wrap.");
+    if (features.size() == 1)
+        return feature_modifier_mesh(*features.front(), follow, margin);
+    margin = std::max(0., margin);
+    // The stack unites whatever shares a band.
+    double     lo = 0., hi = 0.;
+    const auto slabs = group_slabs(features, follow, lo, hi);
+    // A level group without a margin still gets a printable thickness.
+    const double         pad = std::max(0., 0.1 - (hi - lo) - 2. * margin) / 2.;
+    indexed_triangle_set its;
+    add_stack(its, slabs, lo - margin - pad, hi + margin + pad, margin);
+    if (its.indices.empty())
+        throw std::runtime_error("The modifier mesh is empty.");
+    return its;
+}
+
+// ------------------------------------------------- what supports would hold up ----
+
+namespace {
+// A blocker reaches at least this far past what it covers: the layers the slicer plans and
+// the ones worked out here differ by a line's width at most.
+constexpr double BLOCKER_MARGIN_MM = 1.;
+
+// These features with the overhangs that adjoin them, and those that adjoin those. One
+// underside is often found as a large patch with slivers along its rim, where its faces
+// meet at a corner only, and the supports reach for each of them.
+std::vector<const ModelFeature*> with_adjoining_overhangs(const FeatureReport& report, std::vector<const ModelFeature*> features)
+{
+    const double beside = report.params.line_width, level = report.params.layer_height;
+    const auto   slabs_of = [](const ModelFeature& feature) {
+        double lo = 0., hi = 0.;
+        return group_slabs({&feature}, true, lo, hi);
+    };
+    const auto adjoin = [&](const ModelFeature& a, const ModelFeature& b) {
+        for (int axis = 0; axis < 3; ++axis) {
+            const double pad = axis == 2 ? level : beside;
+            if (a.box.min[axis] > b.box.max[axis] + pad || b.box.min[axis] > a.box.max[axis] + pad)
+                return false;
+        }
+        const auto other = slabs_of(b);
+        for (const auto& mine : slabs_of(a)) {
+            const auto grown_shape = offset_ex(mine.shape, float(scale_(beside)));
+            for (const auto& theirs : other)
+                if (mine.z_lo <= theirs.z_hi + level && theirs.z_lo <= mine.z_hi + level && !intersection_ex(grown_shape, theirs.shape).empty())
+                    return true;
+        }
+        return false;
+    };
+    for (size_t next = 0; next < features.size(); ++next) {
+        if (features[next]->kind != "overhang" || !features[next]->box.defined)
+            continue;
+        for (const auto& other : report.features)
+            if (other.kind == "overhang" && other.box.defined && std::find(features.begin(), features.end(), &other) == features.end() &&
+                adjoin(*features[next], other))
+                features.push_back(&other);
+    }
+    return features;
+}
+} // namespace
+
+std::vector<FeatureSlab> supported_undersides(const FeatureReport& report, const std::vector<const ModelFeature*>& features)
+{
+    const auto&              layers = report.solid;
+    std::vector<FeatureSlab> result;
+    if (layers.size() < 2 || features.empty())
+        return result;
+    // The supports' own test (TreeSupport::detect_overhangs, PrintObjectSupportMaterial): a
+    // layer overhangs where it reaches past the layer below by more than the threshold allows.
+    const double angle = report.params.support_angle > EPSILON ? report.params.support_angle + 1. : 30.;
+    const float  touch = float(scale_(report.params.line_width));
+    struct Found
+    {
+        bool                     known = false;
+        ExPolygons               pieces;
+        std::vector<BoundingBox> boxes;
+        std::vector<char>        taken;
+    };
+    std::vector<Found> found(layers.size());
+    const auto overhangs = [&](size_t i) -> Found& {
+        auto& layer = found[i];
+        if (!layer.known) {
+            layer.known = true;
+            if (i > 0) {
+                const double reach = (layers[i - 1].z_hi - layers[i - 1].z_lo) / std::tan(angle * PI / 180.);
+                layer.pieces       = diff_ex(layers[i].shape, offset_ex(layers[i - 1].shape, float(scale_(reach))));
+            }
+            for (const auto& piece : layer.pieces)
+                layer.boxes.push_back(get_extents(piece));
+            layer.taken.assign(layer.pieces.size(), 0);
+        }
+        return layer;
+    };
+    // The pieces under the features, then every piece that touches one already taken in the
+    // layer above or below, as the supports group overhangs into one area to hold up.
+    std::vector<std::pair<size_t, size_t>> queue;
+    const auto take = [&](size_t i, const ExPolygons& shape, const BoundingBox& box) {
+        auto& layer = overhangs(i);
+        for (size_t k = 0; k < layer.pieces.size(); ++k)
+            if (!layer.taken[k] && layer.boxes[k].overlap(box) && !intersection_ex(shape, ExPolygons{layer.pieces[k]}).empty()) {
+                layer.taken[k] = 1;
+                queue.emplace_back(i, k);
+            }
+    };
+    double     lo = 0., hi = 0.;
+    const auto slabs = group_slabs(features, true, lo, hi);
+    for (const auto& slab : slabs) {
+        const auto shape = offset_ex(slab.shape, touch);
+        const auto box   = get_extents(shape);
+        for (size_t i = 1; i < layers.size(); ++i)
+            // The layer the surface is the bottom of, which starts where the surface is or just above.
+            if (layers[i].z_hi > slab.z_lo - EPSILON && layers[i].z_lo < slab.z_hi + (layers[i].z_hi - layers[i].z_lo) + EPSILON)
+                take(i, shape, box);
+    }
+    for (size_t next = 0; next < queue.size(); ++next) {
+        const auto [i, k]  = queue[next];
+        const auto shape   = offset_ex(ExPolygons{found[i].pieces[k]}, touch);
+        const auto box     = get_extents(shape);
+        if (i > 1)
+            take(i - 1, shape, box);
+        if (i + 1 < layers.size())
+            take(i + 1, shape, box);
+    }
+    for (size_t i = 1; i < layers.size(); ++i) {
+        ExPolygons pieces;
+        for (size_t k = 0; k < found[i].pieces.size(); ++k)
+            if (found[i].taken[k])
+                pieces.push_back(found[i].pieces[k]);
+        if (!pieces.empty())
+            result.push_back({layers[i].z_lo, layers[i].z_hi, std::move(pieces)});
+    }
+    return result;
+}
+
+indexed_triangle_set support_blocker_mesh(const FeatureReport&                    report,
+                                          const std::vector<const ModelFeature*>& features,
+                                          bool                                    follow,
+                                          double                                  margin,
+                                          double*                                 held_up_mm2)
+{
+    if (held_up_mm2)
+        *held_up_mm2 = 0.;
+    // A box is used as it is.
+    if (!follow)
+        return feature_modifier_mesh(features, false, margin);
+    const auto whole = with_adjoining_overhangs(report, features);
+    auto       under = supported_undersides(report, whole);
+    // So is a feature with nothing over it to hold up and no neighbour.
+    if (under.empty() && whole.size() == features.size())
+        return feature_modifier_mesh(features, true, margin);
+    double lo = 0., hi = 0.;
+    auto   slabs = group_slabs(whole, true, lo, hi);
+    ExPolygons all;
+    for (auto& slab : under) {
+        lo = std::min(lo, slab.z_lo);
+        hi = std::max(hi, slab.z_hi);
+        append(all, slab.shape);
+        slabs.push_back(std::move(slab));
+    }
+    if (held_up_mm2)
+        *held_up_mm2 = total_area(union_ex(all)) * SCALING_FACTOR * SCALING_FACTOR;
+    margin = std::max(margin, BLOCKER_MARGIN_MM);
+    indexed_triangle_set its;
+    add_stack(its, slabs, lo - margin, hi + margin, margin);
+    if (its.indices.empty())
+        throw std::runtime_error("The blocker mesh is empty.");
+    return its;
+}
+
+// ------------------------------------------------- modifiers fitted to solid ----
+
+namespace {
+struct Band
+{
+    double z0, z1;      // world mm
+    size_t first, last; // layers of the report's solid
+};
+
+// Whole groups of the planned layers, at least a millimetre thick and no more
+// than MAX_BANDS of them. Every modifier of the object is built from the same
+// ones, so two of them never differ inside a band, and their limits are layer
+// boundaries, which no slicing plane lies on.
+std::vector<Band> modifier_bands(const std::vector<FeatureSlab>& layers)
+{
+    std::vector<Band> bands;
+    const double      target = std::max(1., (layers.back().z_hi - layers.front().z_lo) / MAX_BANDS);
+    for (size_t i = 0; i < layers.size(); ++i) {
+        if (bands.empty() || bands.back().z1 - bands.back().z0 >= target - EPSILON)
+            bands.push_back({layers[i].z_lo, layers[i].z_hi, i, i});
+        else {
+            bands.back().z1   = layers[i].z_hi;
+            bands.back().last = i;
+        }
+    }
+    return bands;
+}
+
+ExPolygons spread(const ExPolygons& shapes, double by)
+{
+    // Square corners stay within the distance asked for and add few points.
+    return offset_ex(shapes, float(scale_(by)), ClipperLib::jtSquare);
+}
+
+// What is left of `side` once its fringes are gone: the parts within `width` of
+// `other` that have no body of their own behind them. A strip along a cut goes;
+// a wall that is cut across stays.
+ExPolygons without_fringe(const ExPolygons& side, const ExPolygons& other, double width)
+{
+    if (side.empty() || other.empty())
+        return side;
+    const auto core = diff_ex(side, spread(other, width));
+    if (core.empty())
+        return {};
+    // A little further back than it was taken, so that rounding leaves no hairline.
+    return intersection_ex(side, spread(core, 1.05 * width));
+}
+
+// The solid a modifier should hold in one band: `wanted` cut out of `solid`, with
+// the cuts cleaned. `others` are the modifiers already there, as they cover this
+// band: the solid falls into cells along their cuts. Within one connected piece
+// of a cell, a strip narrower than `fringe` joins the side it lies along. So a
+// cut either stays that far from the surface and from the other cuts, or falls
+// exactly on a cut that is already there. Pieces are judged one at a time: what
+// lies across an air gap is no reason to drop a wall. With whole_only a piece is
+// held entire or not at all, for a band the features only come near.
+ExPolygons held_solid(const ExPolygons& wanted, const ExPolygons& solid, const std::vector<ExPolygons>& others, double fringe, bool whole_only)
+{
+    std::vector<ExPolygons> cells{solid};
+    for (const auto& other : others) {
+        if (other.empty())
+            continue;
+        std::vector<ExPolygons> split;
+        for (const auto& cell : cells) {
+            auto inside = intersection_ex(cell, other), outside = diff_ex(cell, other);
+            if (!inside.empty())
+                split.push_back(std::move(inside));
+            if (!outside.empty())
+                split.push_back(std::move(outside));
+        }
+        cells = std::move(split);
+    }
+    ExPolygons held;
+    for (const auto& cell : cells)
+        for (const auto& piece : cell) {
+            const ExPolygons whole{piece};
+            auto             in = intersection_ex(whole, wanted);
+            if (in.empty())
+                continue;
+            in = without_fringe(in, diff_ex(whole, in), fringe);
+            if (in.empty())
+                continue;
+            const auto out = without_fringe(diff_ex(whole, in), in, fringe);
+            if (out.empty())
+                append(held, whole);
+            else if (!whole_only)
+                append(held, diff_ex(whole, out));
+        }
+    return union_ex(held);
+}
+
+double outline_mm(const ExPolygons& shapes)
+{
+    double length = 0.;
+    for (const auto& shape : shapes) {
+        length += shape.contour.length();
+        for (const auto& hole : shape.holes)
+            length += hole.length();
+    }
+    return unscaled<double>(length);
+}
+
+// How far the border between held and other solid runs through material: both
+// sides' outlines count it once more than the solid's own outline does.
+double cut_length(const ExPolygons& held, const ExPolygons& solid)
+{
+    const double cut = (outline_mm(held) + outline_mm(diff_ex(solid, held)) - outline_mm(solid)) / 2.;
+    return cut < 0.05 ? 0. : cut;
+}
+
+// Outline points on a grid of 1/64 mm, which is exact as a float and in scaled
+// coordinates alike. Two modifiers that share a cut then slice to the very same
+// points, whatever origin each mesh is stored around; a few nanometres between
+// them would be a region of its own.
+ExPolygons on_grid(const ExPolygons& shapes)
+{
+    const double grid = scale_(1. / 64.);
+    const auto   snap = [&](Polygon& polygon) {
+        for (auto& point : polygon.points)
+            point = Point(coord_t(std::llround(std::round(double(point.x()) / grid) * grid)),
+                          coord_t(std::llround(std::round(double(point.y()) / grid) * grid)));
+    };
+    ExPolygons result = shapes;
+    for (auto& shape : result) {
+        snap(shape.contour);
+        for (auto& hole : shape.holes)
+            snap(hole);
+    }
+    // Snapping can fold a sliver over itself; the union drops what that leaves.
+    return union_ex(result);
+}
+
+// Snapping moves an outline by up to 0.016 mm.
+constexpr double GRID_SLACK = 0.02;
+// A prism's faces keep at least this far from every surface they do not cut.
+constexpr double SURFACE_CLEARANCE = 0.05;
+
+// The prism outline for one band: the held solid and the air around it out to
+// `reach`, but never as near to solid it does not hold as to solid it does. Its
+// faces pass through material along the cut only, and through air clear of
+// every surface, down to gaps of twice the clearance.
+ExPolygons outline_around(const ExPolygons& held, const ExPolygons& solid, double reach)
+{
+    // What snapping shaved off the held side must not count as solid left out.
+    const auto rest = diff_ex(solid, spread(held, GRID_SLACK));
+    if (rest.empty())
+        return spread(held, reach);
+    ExPolygons outline = held;
+    for (double step : {SURFACE_CLEARANCE, 0.1, 0.25, 0.5, 1., 2., 4., 8., 20.}) {
+        const double by = std::min(step, reach);
+        append(outline, diff_ex(spread(held, by), spread(rest, by)));
+        if (step >= reach)
+            break;
+    }
+    return union_ex(outline);
+}
+
+bool same_shape(const ExPolygons& a, const ExPolygons& b) { return diff_ex(a, b).empty() && diff_ex(b, a).empty(); }
+} // namespace
+
+ModifierShape fitted_feature_modifier(const FeatureReport&                      report,
+                                      const std::vector<const ModelFeature*>&   features,
+                                      bool                                      follow,
+                                      double                                    margin,
+                                      const std::vector<indexed_triangle_set>& other_modifiers)
+{
+    if (features.empty())
+        throw std::runtime_error("No features to wrap.");
+    margin = std::max(0., margin);
+    ModifierShape result;
+    // A report without layers, as tests build by hand, gives the plain mesh.
+    if (report.solid.empty()) {
+        result.mesh = feature_modifier_mesh(features, follow, margin);
+        return result;
+    }
+    double     lo = 0., hi = 0.;
+    const auto slabs = group_slabs(features, follow, lo, hi);
+    // A level group without a margin still takes the band it lies in.
+    const double pad    = std::max(0., 0.1 - (hi - lo) - 2. * margin) / 2.;
+    const double up     = margin + pad;
+    const double reach  = std::max(margin, SURFACE_CLEARANCE);
+    const double fringe = 2. * report.params.line_width;
+    std::vector<Band>  bands;
+    std::vector<float> heights;
+    for (const auto& band : modifier_bands(report.solid))
+        if (band.z1 > lo - up + EPSILON && band.z0 < hi + up - EPSILON) {
+            bands.push_back(band);
+            heights.push_back(float((band.z0 + band.z1) / 2.));
+        }
+    // The modifiers already there, as they cover each band.
+    std::vector<std::vector<ExPolygons>> others;
+    for (const auto& mesh : other_modifiers)
+        if (!mesh.indices.empty() && !heights.empty())
+            others.push_back(slice_mesh_ex(mesh, heights, MeshSlicingParamsEx{}, [] {}));
+
+    struct Prism
+    {
+        size_t     last_band;
+        double     z0, z1;
+        ExPolygons shape;
+    };
+    std::vector<Prism> prisms;
+    for (size_t k = 0; k < bands.size(); ++k) {
+        const auto& band = bands[k];
+        ExPolygons  shapes, solid;
+        for (size_t i = band.first; i <= band.last; ++i)
+            append(solid, report.solid[i].shape);
+        solid = union_ex(solid);
+        if (solid.empty())
+            continue;
+        // A band the features pass through gives them their margin of material.
+        // One they only come near, above or below, is held where that needs no
+        // cut: the base under a pin keeps its top whole. A level face that lies
+        // on a band's limit passes through the band its material is in, which
+        // is the one that has solid under more than its edge.
+        bool through = false;
+        for (const auto& slab : slabs) {
+            const bool inside = slab.z_hi > band.z0 + EPSILON && slab.z_lo < band.z1 - EPSILON;
+            const bool level  = slab.z_hi - slab.z_lo < EPSILON;
+            const bool on     = level && !inside && slab.z_hi >= band.z0 - EPSILON && slab.z_lo <= band.z1 + EPSILON;
+            if (inside || (on && total_area(intersection_ex(slab.shape, solid)) > 0.1 * total_area(slab.shape)))
+                through = true;
+            else if (!(slab.z_hi + up > band.z0 + EPSILON && slab.z_lo - up < band.z1 - EPSILON))
+                continue;
+            append(shapes, slab.shape);
+        }
+        if (shapes.empty())
+            continue;
+        const auto wanted = simplified(grown(shapes, margin));
+        if (!follow) {
+            // A box is used as it is: it cuts wherever it ends.
+            result.cut_mm = std::max(result.cut_mm, cut_length(intersection_ex(solid, wanted), solid));
+            continue;
+        }
+        std::vector<ExPolygons> cells;
+        for (const auto& other : others)
+            cells.push_back(other[k]);
+        const auto fitted = held_solid(wanted, solid, cells, fringe, !through);
+        if (fitted.empty())
+            continue;
+        result.cut_mm = std::max(result.cut_mm, cut_length(fitted, solid));
+        auto shape    = outline_around(on_grid(fitted), solid, reach);
+        if (shape.empty())
+            continue;
+        // Bands that hold the same solid share a prism, so a straight wall stays one piece.
+        if (!prisms.empty() && prisms.back().last_band + 1 == k && same_shape(prisms.back().shape, shape)) {
+            prisms.back().z1        = band.z1;
+            prisms.back().last_band = k;
+        } else
+            prisms.push_back({k, band.z0, band.z1, std::move(shape)});
+    }
+    result.cut_mm = std::round(result.cut_mm * 10.) / 10.;
+    if (!follow) {
+        result.mesh = feature_modifier_mesh(features, false, margin);
+        return result;
+    }
+    if (prisms.empty())
+        throw std::runtime_error("Nothing solid is left inside this modifier once strips thinner than two walls are left to their "
+                                 "surroundings, so it would change nothing. Give it a larger margin_mm if it is meant to take in the "
+                                 "material around the feature, or put the setting on the object.");
+    for (const auto& prism : prisms)
+        add_prism(result.mesh, prism.shape, prism.z0, prism.z1);
+    if (result.mesh.indices.empty())
+        throw std::runtime_error("The modifier mesh is empty.");
+    return result;
+}
+
+bool looks_like_test_piece(const std::string& name)
+{
+    std::string lower = name;
+    for (auto& c : lower)
+        if (static_cast<unsigned char>(c) < 0x80)
+            c = char(std::tolower(static_cast<unsigned char>(c)));
+    // The last seven are the Chinese for test, calibration (two words), overhang,
+    // bridging, tolerance and stringing, as UTF-8 bytes.
+    for (const char* word : {"test", "calib", "benchmark", "benchy", "torture", "tolerance", "overhang", "bridging", "stringing",
+                             "retraction", "\xE6\xB5\x8B\xE8\xAF\x95", "\xE6\xA0\xA1\xE5\x87\x86", "\xE6\xA0\x87\xE5\xAE\x9A",
+                             "\xE6\x82\xAC\xE5\x9E\x82", "\xE6\xA1\xA5\xE6\x8E\xA5", "\xE5\x85\xAC\xE5\xB7\xAE",
+                             "\xE6\x8B\x89\xE4\xB8\x9D"})
+        if (lower.find(word) != std::string::npos)
+            return true;
+    return false;
 }
 
 } // namespace Slic3r::AIPrintAssistant

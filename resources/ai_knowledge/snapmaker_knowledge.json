@@ -22084,6 +22084,92 @@
    ]
   },
   {
+   "id" : "setting-modifier-walls-and-regions",
+   "title" : "Modifiers: which settings stay inside one, what a cut through the part does, and what a modifier costs",
+   "category" : "setting",
+   "machines" : [
+    "any"
+   ],
+   "tags" : [
+    "modifier",
+    "modifiers",
+    "modifier volume",
+    "per-region settings",
+    "region",
+    "walls",
+    "wall split",
+    "internal wall",
+    "line on the surface",
+    "small perimeter",
+    "overhang speed",
+    "bridge flow",
+    "voronoi"
+   ],
+   "summary" : "A modifier applies its settings where it overlaps the part. What fills a region is kept exactly to that place: infill, top and bottom surfaces, the flow and speed of bridged areas, ironing. Wall settings behave differently. The slicer builds the walls of all regions of a layer together unless they differ in one of a fixed list of wall settings: wall count, wall speeds and line widths, wall order, thin-wall and overhang-wall detection, gap fill, seam slope. Regions that differ in one get walls of their own, so a modifier that cuts through solid material adds a wall inside the part along the cut and a line on its surface. Other wall settings, such as the small-perimeter threshold and the overhang speeds, are read once for all the walls a layer shares: alone in a modifier they apply to the whole layer or to nothing.",
+   "symptoms" : [
+    "A setting placed in a modifier seems to have no effect",
+    "A line appears on the surface at the edge of a modifier",
+    "The print got longer after modifiers were added",
+    "Slicing warns about Voronoi diagrams or fails after modifiers were added"
+   ],
+   "causes" : [
+    "A wall setting that the slicer reads once per layer was put in a modifier on its own",
+    "A modifier with wall settings cuts through solid material",
+    "Modifiers whose faces lie a fraction of a line apart, or that close to the surface, leave slivers of region",
+    "A modifier that changes nothing still divides the infill it passes through"
+   ],
+   "steps" : [
+    "Keep modifiers for what fills a region: bridges, infill, top and bottom surfaces, ironing",
+    "Put a wall setting in a modifier only where it holds whole separate pieces of the cross-section, or where that part is meant to be built differently",
+    "Set small_perimeter_threshold and the overhang speeds on the object",
+    "Give everything that gets the same settings one modifier",
+    "After adding modifiers, slice and compare the print time and the printed height with the slice before"
+   ],
+   "settings" : [
+    {
+     "key" : "small_perimeter_threshold",
+     "advice" : "A radius in mm: loops up to 2 pi times it print at small_perimeter_speed. Set it on the object. Pins of 2 x 2 mm need about 1.5; a value of 20 slows every loop up to 126 mm."
+    },
+    {
+     "key" : "bridge_flow",
+     "advice" : "Stays inside a modifier."
+    },
+    {
+     "key" : "bridge_speed",
+     "advice" : "Stays inside a modifier for bridged areas. On the whole object it also slows internal bridges."
+    },
+    {
+     "key" : "outer_wall_speed",
+     "advice" : "Gives the modifier walls of its own: an extra wall and a surface line where it cuts through the part."
+    },
+    {
+     "key" : "wall_loops",
+     "advice" : "Gives the modifier walls of its own. The usual way to strengthen one area, at the price of a line where it cuts through the part."
+    },
+    {
+     "key" : "detect_thin_wall",
+     "advice" : "Gives the modifier walls of its own. See the entry on thin-wall detection before turning it on at all."
+    }
+   ],
+   "facts" : [
+    "Measured on the FDM assessment model with classic walls: a modifier holding only small_perimeter_threshold changed the wall speed on 2 of 1149 layers and still added 6 minutes",
+    "Thin-wall detection in modifiers around the thin features added 15 m of outer wall, about 4400 retractions and 14 minutes, all along the cuts",
+    "A bridge flow and speed modifier added 12 minutes, against 17 with the same values on the whole object",
+    "Three overlapping modifiers left a sliver on which the slice of the saved project failed during gap fill",
+    "The list of wall settings is the one Layer::is_perimeter_compatible compares"
+   ],
+   "sources" : [
+    {
+     "title" : "Kickstarter and Autodesk FDM printer assessment geometry, sliced in Snapmaker Orca for the U1 at 0.08 mm layers (measurements, November 2026)",
+     "url" : "https://github.com/kickstarter/kickstarter-autodesk-3d"
+    },
+    {
+     "title" : "OrcaSlicer wiki - Wall and surfaces",
+     "url" : "https://github.com/OrcaSlicer/OrcaSlicer/wiki/quality_settings_wall_and_surfaces"
+    }
+   ]
+  },
+  {
    "id" : "setting-ooze-prevention",
    "title" : "Ooze prevention and standby temperature for multi-tool printers",
    "category" : "setting",
@@ -23495,6 +23581,62 @@
     {
      "title" : "OrcaSlicer wiki - Material Cooling",
      "url" : "https://github.com/OrcaSlicer/OrcaSlicer/wiki/material_cooling"
+    }
+   ]
+  },
+  {
+   "id" : "setting-thin-wall-detection-classic-walls",
+   "title" : "Thin-wall detection with classic walls: what it adds and what it can remove",
+   "category" : "setting",
+   "machines" : [
+    "any"
+   ],
+   "tags" : [
+    "thin wall",
+    "thin walls",
+    "detect thin wall",
+    "classic walls",
+    "arachne",
+    "spike",
+    "tip",
+    "fine detail",
+    "missing top",
+    "layers missing",
+    "printed height"
+   ],
+   "summary" : "detect_thin_wall belongs to the classic wall generator. It draws parts narrower than two lines as single lines along their middle and drops what is thinner or shorter than it can draw, so it can remove geometry that the profile prints without it. On the Kickstarter and Autodesk FDM assessment model at 0.08 mm layers on the U1, turning it on left the top 1.76 mm of the spikes unprinted, 22 of 1149 layers, on the whole object and in modifiers alike. Leave it off unless a slice shows a thin wall missing, and compare the layer count and the printed height before and after.",
+   "symptoms" : [
+    "The tips of thin spikes or the top layers of a model are missing from the slice",
+    "The layer count drops after a settings change",
+    "A thin wall is missing from the slice"
+   ],
+   "steps" : [
+    "Slice with the profile's settings first and look at the thin feature in the preview",
+    "If it is missing, turn detect_thin_wall on for the object, or try the Arachne wall generator, and slice again",
+    "Compare the layer count and the printed height with the first slice, and keep the change only if nothing was lost"
+   ],
+   "settings" : [
+    {
+     "key" : "detect_thin_wall",
+     "advice" : "Off in the U1 profiles. Turn it on for the object only when a slice shows a thin wall missing, then check that the printed height did not drop."
+    },
+    {
+     "key" : "wall_generator",
+     "advice" : "Arachne varies the line width to fit thin parts and does not use detect_thin_wall."
+    }
+   ],
+   "facts" : [
+    "Measured: 1149 layers and 92.04 mm printed with the profile's settings; 1127 layers and 90.28 mm with detect_thin_wall on",
+    "With it on for the whole object the rest of the model sliced the same: the print time changed by less than a minute"
+   ],
+   "sources" : [
+    {
+     "title" : "Kickstarter and Autodesk FDM printer assessment geometry, sliced in Snapmaker Orca for the U1 at 0.08 mm layers (measurements, November 2026)",
+     "url" : "https://github.com/kickstarter/kickstarter-autodesk-3d"
+    },
+    {
+     "title" : "OrcaSlicer wiki - Wall generator",
+     "url" : "https://github.com/OrcaSlicer/OrcaSlicer/wiki/quality_settings_wall_generator"
     }
    ]
   },
@@ -40978,6 +41120,8 @@
    ],
    "facts" : [
     "Model: bridging_test. Feature: bridges",
+    "The case names no layer height or filament. Its top Z distance of 0.16 mm, the layer height minus 0.04, implies 0.2 mm layers. At another layer height or with another filament the values are a starting point: say so, and check them on a print",
+    "The case records one setting that passed, not a comparison of several: it does not show that 1.5 is the best value",
     "The same bridge flow and speed were used on 3DBenchy and on a snap-fit part with threaded holes",
     "Verdict: reached expectations"
    ],

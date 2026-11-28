@@ -1232,6 +1232,38 @@ int GLToolbar::contains_mouse(const Vec2d& mouse_pos, const GLCanvas3D& parent) 
     }
 }
 
+bool GLToolbar::get_item_rect(const std::string& item_name, const GLCanvas3D& parent, std::array<float, 4>& rect) const
+{
+    if (m_layout.type != Layout::Horizontal)
+        return false;
+    // The same walk as contains_mouse_horizontal, which works from the middle of the canvas with y up.
+    const Size  cnv_size       = parent.get_canvas_size();
+    const float icons_size     = m_layout.icons_size * m_layout.scale;
+    const float separator_size = m_layout.separator_size * m_layout.scale;
+    const float gap_size       = m_layout.gap_size * m_layout.scale;
+    const float border         = m_layout.border * m_layout.scale;
+    float       left           = m_layout.left + border;
+    const float top            = m_layout.top - border;
+    for (const GLToolbarItem* item : m_items) {
+        if (!item->is_visible())
+            continue;
+        if (item->is_separator()) {
+            left += separator_size + gap_size;
+            continue;
+        }
+        float right = left + icons_size;
+        if (item->is_action_with_text())
+            right += icons_size * item->get_extra_size_ratio();
+        if (item->get_name() == item_name) {
+            const float half_w = 0.5f * float(cnv_size.get_width()), half_h = 0.5f * float(cnv_size.get_height());
+            rect = {left + half_w, half_h - top, right + half_w, half_h - (top - icons_size)};
+            return true;
+        }
+        left = right + gap_size;
+    }
+    return false;
+}
+
 int GLToolbar::contains_mouse_horizontal(const Vec2d& mouse_pos, const GLCanvas3D& parent) const
 {
     const Size cnv_size = parent.get_canvas_size();

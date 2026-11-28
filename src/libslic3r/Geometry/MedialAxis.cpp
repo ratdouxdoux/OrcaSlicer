@@ -465,6 +465,9 @@ void MedialAxis::build(ThickPolylines* polylines)
     // So we filter out such thin lines and holes and try to compute the Voronoi diagram again.
     if (!m_vd.is_valid()) {
         m_lines = to_lines(closing_ex({m_expolygon}, float(2. * SCALED_EPSILON)));
+        // The failed repair left its own copy of the first diagram behind. Without clearing it the checks
+        // below would read that copy against the new lines and throw "Voronoi cell source index is out of range".
+        m_vd.clear();
         m_vd.construct_voronoi(m_lines.begin(), m_lines.end());
 
         if (!m_vd.is_valid())

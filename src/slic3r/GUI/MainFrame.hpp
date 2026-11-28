@@ -208,6 +208,8 @@ public:
     MainFrame();
     void toggle_ai_print_assistant();
     bool is_ai_print_assistant_shown() const;
+    // Opens the print assistant and runs a conversation from a script file.
+    void run_ai_print_assistant_script(const std::string& path);
     ~MainFrame() = default;
 
     //BBS GUI refactor

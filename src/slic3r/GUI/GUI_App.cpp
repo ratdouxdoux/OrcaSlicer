@@ -1136,6 +1136,13 @@ void GUI_App::post_init()
     if (!app_config->get_stealth_mode())
         hms_query = new HMSQuery();
 
+    // A conversation with the print assistant run from a script file, for testing it without a
+    // person at the keyboard. Nothing happens unless the variable names a script.
+    const char* ai_script   = std::getenv("SNAPMAKER_ORCA_AI_SCRIPT");
+    const bool  ai_scripted = ai_script != nullptr && *ai_script != 0 && is_editor();
+    if (ai_scripted)
+        CallAfter([this, path = std::string(ai_script)] { mainframe->run_ai_print_assistant_script(path); });
+
     m_show_gcode_window = app_config->get_bool("show_gcode_window");
     if (m_networking_need_update) {
         //updating networking
@@ -1168,9 +1175,13 @@ void GUI_App::post_init()
     // This is ugly but I honestly found no better way to do it.
     // Neither wxShowEvent nor wxWindowCreateEvent work reliably.
     if (this->preset_updater) { // G-Code Viewer does not initialize preset_updater.
-        CallAfter([this] {
+        CallAfter([this, ai_scripted] {
            
             bool cw_showed = this->config_wizard_startup();
+            // A scripted run has nobody to answer an update prompt, and it is to run on the
+            // profiles as they are installed: it looks for no newer ones.
+            if (ai_scripted)
+                return;
 
             std::string http_url = get_http_url(app_config->get_country_code());
             std::string language = GUI::into_u8(current_language_code());

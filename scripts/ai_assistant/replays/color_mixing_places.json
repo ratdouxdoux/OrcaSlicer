@@ -1,0 +1,17 @@
+[
+  {
+    "calls": [
+      { "name": "show_in_app",
+        "arguments": { "title": "Where color mixing lives and the settings it uses",
+          "steps": [
+            { "kind": "place", "id": "color_mixing", "text": "Mixed filaments are listed in this section of the sidebar." },
+            { "kind": "place", "id": "color_mixing_add", "text": "This button adds a mixed filament." },
+            { "kind": "place", "id": "color_mixing_match", "text": "This matches a model's colours to mixes." },
+            { "kind": "place", "id": "flushing_volumes", "text": "How much is flushed between filaments is set here." },
+            { "kind": "note", "text": "The dialog that opens lets you pick the filaments to blend and their shares." },
+            { "kind": "setting", "id": "layer_height", "text": "Thin layers make a blend look finer." },
+            { "kind": "place", "id": "filament_preset", "text": "The physical filaments are chosen here." }
+          ] } }
+    ]
+  }
+]

@@ -143,6 +143,103 @@ TEST_CASE("Assistant live preview refuses to overwrite later manual edits", "[AI
     CHECK_NOTHROW(preview.before(id()));
 }
 
+TEST_CASE("Assistant keeps a context id usable across its own edits", "[AIPrintAssistant][fast]")
+{
+    // On the Stanford Bunny two calls failed on a context id that only the assistant's own edit had
+    // made old, and each cost a read of the model context besides.
+    ModelFixture     f;
+    auto             state   = [&] { return AI::capture_model_tool_context(f.model, {}, f.colors, f.mixes).id; };
+    auto             context = [&] { return AI::capture_model_tool_context(f.model, {f.object_id()}, f.colors, f.mixes).id; };
+    AI::HeldContexts held;
+    const auto       read = context();
+    held.issue(read, state());
+    CHECK(held.holds(read));
+    CHECK_FALSE(held.holds("never read"));
+    // An edit of the assistant's own: the project is checked before it and noted after it.
+    held.sync(state());
+    f.cube->name = "Renamed by the assistant";
+    held.edited(state());
+    CHECK(context() != read);
+    held.sync(state());
+    CHECK(held.holds(read));
+    // A second read is held along with the first.
+    const auto again = context();
+    held.issue(again, state());
+    CHECK(held.holds(read));
+    CHECK(held.holds(again));
+    // Someone else's edit makes both old for good, even when it is taken back.
+    f.cube->name = "Renamed by the user";
+    held.sync(state());
+    CHECK_FALSE(held.holds(read));
+    CHECK_FALSE(held.holds(again));
+    f.cube->name = "Renamed by the assistant";
+    held.sync(state());
+    CHECK_FALSE(held.holds(again));
+    // An edit of the assistant's own does not bring them back either.
+    f.cube->name = "Renamed again by the assistant";
+    held.edited(state());
+    CHECK_FALSE(held.holds(read));
+    // A read after it starts afresh, and a new conversation holds nothing.
+    const auto fresh = context();
+    held.issue(fresh, state());
+    CHECK(held.holds(fresh));
+    held.clear();
+    CHECK_FALSE(held.holds(fresh));
+}
+
+TEST_CASE("Assistant context ids are short enough to copy", "[AIPrintAssistant][fast]")
+{
+    // The model copies the id back. At 64 characters it got one wrong in about one run in ten, as
+    // "...d8a4c1fbe..." for "...d8a4b1fbe...", and then kept sending its own wrong copy: every refusal
+    // that a fresh read did not cure came from that.
+    ModelFixture f;
+    const auto   context = AI::capture_model_tool_context(f.model, {f.object_id()}, f.colors, f.mixes);
+    CHECK(context.id.size() == AI::CONTEXT_ID_LENGTH);
+    CHECK(AI::CONTEXT_ID_LENGTH <= 16);
+    CHECK(context.data["context_id"] == context.id);
+    CHECK(AI::capture_context(DynamicPrintConfig::full_print_config(), *f.cube).id.size() == AI::CONTEXT_ID_LENGTH);
+    // Still an id of the state: another state, another id.
+    f.cube->name = "Renamed";
+    CHECK(AI::capture_model_tool_context(f.model, {f.object_id()}, f.colors, f.mixes).id != context.id);
+    // What a copy picks up on the way is dropped before the id is compared.
+    CHECK(AI::tidy_context_id(" \"" + context.id + "\"\n") == context.id);
+    std::string capitals = context.id;
+    for (auto& c : capitals)
+        c = char(std::toupper(static_cast<unsigned char>(c)));
+    CHECK(AI::tidy_context_id(capitals) == context.id);
+    CHECK(f.operation("drop_to_bed", json::object()).context_id == AI::capture_model_tool_context(f.model, {f.object_id()}, f.colors, f.mixes).id);
+}
+
+TEST_CASE("Assistant names the piece of the project that changed", "[AIPrintAssistant][fast]")
+{
+    // A recorded run compares the pieces a context id is made of, to say which one moved when an id did.
+    ModelFixture     f;
+    const auto       state = [](const char* layer_height) {
+        return json({{"plate", 0}, {"edited_presets", {{{"name", "Process"}, {"values", {{"layer_height", layer_height}}}}}}}).dump();
+    };
+    AI::ContextParts before, after;
+    const auto       first = AI::capture_model_tool_context(f.model, {}, f.colors, f.mixes, state("0.2"), &before);
+    // Asking for the pieces does not change the id.
+    CHECK(AI::capture_model_tool_context(f.model, {}, f.colors, f.mixes, state("0.2")).id == first.id);
+    CHECK(AI::changed_context_parts(before, before).empty());
+
+    DynamicPrintConfig walls;
+    walls.set_key_value("wall_loops", new ConfigOptionInt(4));
+    f.cube->config.assign_config(walls);
+    CHECK(AI::capture_model_tool_context(f.model, {}, f.colors, f.mixes, state("0.16"), &after).id != first.id);
+    std::set<std::string> pieces;
+    for (const auto& change : AI::changed_context_parts(before, after))
+        pieces.insert(change["piece"].get<std::string>());
+    const auto object = "object " + f.object_id();
+    CHECK(pieces.count(object + " setting wall_loops") == 1);
+    CHECK(pieces.count(object + " settings stamp") == 1);
+    CHECK(pieces.count("edited preset Process setting layer_height") == 1);
+    // What did not change is not listed.
+    CHECK(pieces.count(object + " volume " + f.volume_id() + " mesh") == 0);
+    CHECK(pieces.count("application plate") == 0);
+    CHECK(before.count(object + " volume " + f.volume_id() + " mesh") == 1);
+}
+
 TEST_CASE("Assistant model tool schemas reject unknown or malformed operations", "[AIPrintAssistant][fast]")
 {
     ModelFixture f;

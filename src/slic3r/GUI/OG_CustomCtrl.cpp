@@ -1,5 +1,6 @@
 #include "OG_CustomCtrl.hpp"
 #include "OptionsGroup.hpp"
+#include <algorithm>
 #include "MarkdownTip.hpp"
 #include "Plater.hpp"
 #include "GUI_App.hpp"
@@ -340,9 +341,45 @@ void OG_CustomCtrl::OnPaint(wxPaintEvent&)
     for (CtrlLine& line : ctrl_lines) {
         if (!line.is_visible)
             continue;
+        if (m_pulse_level > 0 && !m_pulse_key.empty()) {
+            const auto& options = line.og_line.get_options();
+            if (std::any_of(options.begin(), options.end(), [this](const Option& option) { return option.opt.opt_key == m_pulse_key; })) {
+                // The print assistant points at this setting: the accent colour, faintly, behind its line.
+                const wxColour back = GetBackgroundColour(), accent = StateColor::darkModeColorFor(wxColour("#009688"));
+                const auto     mix  = [this](int from, int to) { return (unsigned char) (from + (to - from) * m_pulse_level * 26 / 10000); };
+                dc.SetPen(*wxTRANSPARENT_PEN);
+                dc.SetBrush(wxBrush(wxColour(mix(back.Red(), accent.Red()), mix(back.Green(), accent.Green()), mix(back.Blue(), accent.Blue()))));
+                dc.DrawRectangle(0, v_pos, GetClientSize().GetWidth(), line.height);
+                m_pulse_rect = wxRect(0, v_pos, GetClientSize().GetWidth(), line.height);
+            }
+        }
         line.render(dc, h_pos, v_pos);
         v_pos += line.height;
     }
+}
+
+void OG_CustomCtrl::set_pulse(const std::string& opt_key, int level)
+{
+    level = std::clamp(level, 0, 100);
+    if (opt_key == m_pulse_key && level == m_pulse_level)
+        return;
+    if (level == 0 || opt_key != m_pulse_key)
+        m_pulse_rect = {};
+    m_pulse_key   = level > 0 ? opt_key : std::string();
+    m_pulse_level = level;
+    Refresh();
+}
+
+bool OG_CustomCtrl::has_line_of(const std::string& opt_key) const
+{
+    for (const CtrlLine& line : ctrl_lines) {
+        if (!line.is_visible)
+            continue;
+        const auto& options = line.og_line.get_options();
+        if (std::any_of(options.begin(), options.end(), [&](const Option& option) { return option.opt.opt_key == opt_key; }))
+            return true;
+    }
+    return false;
 }
 
 void OG_CustomCtrl::OnMotion(wxMouseEvent& event)

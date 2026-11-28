@@ -121,6 +121,27 @@ GLGizmosManager::EType GLGizmosManager::get_gizmo_from_mouse(const Vec2d &mouse_
     return Undefined;
 }
 
+bool GLGizmosManager::get_icon_rect(EType type, std::array<float, 4>& rect) const
+{
+    if (!m_enabled)
+        return false;
+    const std::vector<size_t> selectable = get_selectable_idxs();
+    const auto                found      = std::find(selectable.begin(), selectable.end(), size_t(type));
+    if (found == selectable.end())
+        return false;
+    // The same places as get_gizmo_from_mouse works out.
+    const float icons_size = m_layout.scaled_icons_size();
+    const float border     = m_layout.scaled_border();
+    float       top_x;
+    if (m_parent.get_canvas_type() == GLCanvas3D::CanvasAssembleView)
+        top_x = 0.5f * float(m_parent.get_canvas_size().get_width()) + 0.5f * m_parent.get_assembly_paint_toolbar_width();
+    else
+        top_x = m_parent.get_main_toolbar_offset() + m_parent.get_main_toolbar_width() + m_parent.get_separator_toolbar_width() / 2 + border;
+    const float left = top_x + float(found - selectable.begin()) * m_layout.scaled_stride_x();
+    rect = {left, border, left + icons_size, border + icons_size};
+    return true;
+}
+
 void GLGizmosManager::switch_gizmos_icon_filename()
 {
     m_background_texture.metadata.filename = m_is_dark ? "toolbar_background_dark.png" : "toolbar_background.png";

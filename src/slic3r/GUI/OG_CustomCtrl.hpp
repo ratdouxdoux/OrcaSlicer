@@ -110,6 +110,22 @@ public:
     wxPoint get_pos(const Line& line, Field* field = nullptr);
     int     get_height(const Line& line);
 
+    // A tint of the accent colour behind the line of one setting, for pointing at it: level 0 is
+    // none and 100 the strongest. It is drawn with the line, so it is where the line is.
+    void    set_pulse(const std::string& opt_key, int level);
+    // Whether one of the lines shown here holds this setting.
+    bool    has_line_of(const std::string& opt_key) const;
+    // Where the tinted line was when it was last painted, in this control's own coordinates;
+    // empty until it has been painted with its tint.
+    wxRect  pulse_rect() const { return m_pulse_rect; }
+
+private:
+    std::string m_pulse_key;
+    wxRect      m_pulse_rect;
+    int         m_pulse_level{ 0 };
+
+public:
+
     OptionsGroup*  opt_group;
 
 };

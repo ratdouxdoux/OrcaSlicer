@@ -29,6 +29,8 @@ public:
     bool SetPageImage(size_t n, const std::string& bmp_name) const;
     void SetPageText(size_t n, const wxString& strText);
     wxString GetPageText(size_t n) const;
+    // The button of a page, for pointing at it.
+    Button* GetPageButton(size_t n) const { return n < m_pageButtons.size() ? m_pageButtons[n] : nullptr; }
 
 private:
     wxFlexGridSizer*                m_buttons_sizer;

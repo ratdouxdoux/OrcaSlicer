@@ -1375,6 +1375,77 @@ void GLCanvas3D::SequentialPrintClearance::render()
     shader->stop_using();
 }
 
+void GLCanvas3D::SurfaceMarks::set(const std::vector<std::pair<indexed_triangle_set, ColorRGBA>>& marks)
+{
+    m_marks.clear();
+    for (const auto& [mesh, color] : marks) {
+        auto mark   = std::make_unique<Mark>();
+        mark->color = color;
+        if (!mesh.indices.empty())
+            mark->model.init_from(mesh);
+        m_marks.push_back(std::move(mark));
+    }
+}
+
+void GLCanvas3D::SurfaceMarks::emphasize(const std::vector<size_t>& which)
+{
+    for (size_t i = 0; i < m_marks.size(); ++i)
+        m_marks[i]->dimmed = !which.empty() && std::find(which.begin(), which.end(), i) == which.end();
+}
+
+BoundingBoxf3 GLCanvas3D::SurfaceMarks::box(const std::vector<size_t>& which) const
+{
+    BoundingBoxf3 result;
+    for (size_t i = 0; i < m_marks.size(); ++i)
+        if ((which.empty() || std::find(which.begin(), which.end(), i) != which.end()) && m_marks[i]->model.is_initialized())
+            result.merge(m_marks[i]->model.get_bounding_box());
+    return result;
+}
+
+void GLCanvas3D::SurfaceMarks::render()
+{
+    if (m_marks.empty())
+        return;
+    const Camera& camera = wxGetApp().plater()->get_camera();
+    glsafe(::glDisable(GL_CULL_FACE));
+    glsafe(::glEnable(GL_BLEND));
+    glsafe(::glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA));
+    const auto draw = [&](float strong, float faint) {
+        for (auto& mark : m_marks) {
+            if (!mark->model.is_initialized())
+                continue;
+            ColorRGBA color = mark->color;
+            color.a(mark->dimmed ? faint : strong);
+            mark->model.set_color(color);
+            mark->model.render();
+        }
+    };
+    // Through whatever is in front, faintly.
+    if (GLShaderProgram* shader = wxGetApp().get_shader("flat"); shader != nullptr) {
+        shader->start_using();
+        shader->set_uniform("view_model_matrix", camera.get_view_matrix());
+        shader->set_uniform("projection_matrix", camera.get_projection_matrix());
+        glsafe(::glDisable(GL_DEPTH_TEST));
+        draw(0.32f, 0.08f);
+        shader->stop_using();
+    }
+    // And where it is in sight, solid and lit.
+    if (GLShaderProgram* shader = wxGetApp().get_shader("gouraud_light"); shader != nullptr) {
+        shader->start_using();
+        shader->set_uniform("emission_factor", 0.35f);
+        shader->set_uniform("view_model_matrix", camera.get_view_matrix());
+        shader->set_uniform("projection_matrix", camera.get_projection_matrix());
+        const Matrix3d view_normal_matrix = camera.get_view_matrix().matrix().block(0, 0, 3, 3);
+        shader->set_uniform("view_normal_matrix", view_normal_matrix);
+        glsafe(::glEnable(GL_DEPTH_TEST));
+        draw(0.92f, 0.25f);
+        shader->stop_using();
+    }
+    glsafe(::glDisable(GL_BLEND));
+    glsafe(::glEnable(GL_CULL_FACE));
+    glsafe(::glDisable(GL_DEPTH_TEST));
+}
+
 wxDEFINE_EVENT(EVT_GLCANVAS_SCHEDULE_BACKGROUND_PROCESS, SimpleEvent);
 wxDEFINE_EVENT(EVT_GLCANVAS_OBJECT_SELECT, SimpleEvent);
 wxDEFINE_EVENT(EVT_GLCANVAS_PLATE_NAME_CHANGE, SimpleEvent);
@@ -2859,6 +2930,71 @@ void GLCanvas3D::ZoomToFit()
     zoom_to_bed();
 }
 
+void GLCanvas3D::set_surface_marks(const std::vector<std::pair<indexed_triangle_set, ColorRGBA>>& marks)
+{
+    // The marks before these free their buffers in this view's context.
+    if (!m_surface_marks.empty())
+        _set_current();
+    m_surface_marks.set(marks);
+    m_dirty = true;
+    request_extra_frame();
+}
+
+void GLCanvas3D::emphasize_surface_marks(const std::vector<size_t>& which)
+{
+    m_surface_marks.emphasize(which);
+    m_dirty = true;
+    request_extra_frame();
+}
+
+void GLCanvas3D::look_at_surface_marks(const std::vector<size_t>& which, bool from_below)
+{
+    const BoundingBoxf3 box = m_surface_marks.box(which);
+    if (!box.defined)
+        return;
+    Camera& camera = wxGetApp().plater()->get_camera();
+    // From the side of the model the marks are on, so that the model is not between them and the eye.
+    Vec3d outward = box.center() - volumes_bounding_box(true).center();
+    outward.z()   = 0.;
+    if (outward.norm() < 1.)
+        outward = -Vec3d::UnitY();
+    outward.normalize();
+    const Vec3d  eye      = (outward + (from_below ? -0.45 : 0.6) * Vec3d::UnitZ()).normalized();
+    const double distance = std::max(camera.get_distance(), 100.);
+    camera.look_at(box.center() + distance * eye, box.center(), Vec3d::UnitZ());
+    // With room around them: what they are on has to be recognisable.
+    BoundingBoxf3 shown = box;
+    shown.offset(std::max(20., 0.75 * box.size().norm()));
+    camera.zoom_to_box(shown);
+    m_dirty = true;
+    request_extra_frame();
+}
+
+bool GLCanvas3D::save_frame(const std::string& path)
+{
+    if (m_canvas == nullptr || !_set_current())
+        return false;
+    m_dirty = true;
+    render();
+    const Size size   = get_canvas_size();
+    const int  width  = size.get_width(), height = size.get_height();
+    if (width <= 0 || height <= 0)
+        return false;
+    // What was just shown: the frame in front after the swap.
+    std::vector<unsigned char> pixels(size_t(width) * size_t(height) * 4);
+    glsafe(::glPixelStorei(GL_PACK_ALIGNMENT, 1));
+    glsafe(::glReadBuffer(GL_FRONT));
+    glsafe(::glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, (void*) pixels.data()));
+    glsafe(::glReadBuffer(GL_BACK));
+    wxImage image(width, height);
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x) {
+            const unsigned char* px = pixels.data() + 4 * (size_t(height - 1 - y) * size_t(width) + size_t(x));
+            image.SetRGB(x, y, px[0], px[1], px[2]);
+        }
+    return image.SaveFile(wxString::FromUTF8(path.c_str()), wxBITMAP_TYPE_PNG);
+}
+
 void GLCanvas3D::select_view(const std::string& direction)
 {
     wxGetApp().plater()->get_camera().select_view(direction);
@@ -3070,6 +3206,8 @@ void GLCanvas3D::render(bool only_init)
     }
 
     _render_sequential_clearance();
+    if (m_canvas_type != ECanvasType::CanvasAssembleView)
+        m_surface_marks.render();
 #if ENABLE_RENDER_SELECTION_CENTER
     _render_selection_center();
 #endif // ENABLE_RENDER_SELECTION_CENTER
@@ -11458,6 +11596,31 @@ void GLCanvas3D::highlight_gizmo(const std::string& gizmo_name)
     if(gizmo == GLGizmosManager::EType::Undefined)
         return;
     m_gizmo_highlighter.init(&m_gizmos, gizmo, this);
+}
+
+namespace {
+wxRect pixel_rect(const std::array<float, 4>& rect)
+{
+    return wxRect(wxPoint(int(std::floor(rect[0])), int(std::floor(rect[1]))), wxPoint(int(std::ceil(rect[2])), int(std::ceil(rect[3]))));
+}
+} // namespace
+
+wxRect GLCanvas3D::main_toolbar_item_rect(const std::string& item_name) const
+{
+    std::array<float, 4> rect;
+    return m_main_toolbar.get_item_rect(item_name, *this, rect) ? pixel_rect(rect) : wxRect();
+}
+
+wxRect GLCanvas3D::gizmo_icon_rect(GLGizmosManager::EType gizmo) const
+{
+    std::array<float, 4> rect;
+    return m_gizmos.get_icon_rect(gizmo, rect) ? pixel_rect(rect) : wxRect();
+}
+
+void GLCanvas3D::highlight_gizmo(GLGizmosManager::EType gizmo)
+{
+    if (gizmo != GLGizmosManager::EType::Undefined)
+        m_gizmo_highlighter.init(&m_gizmos, gizmo, this);
 }
 
 const Print* GLCanvas3D::fff_print() const

@@ -65,7 +65,7 @@ Paths below are relative to the repository root.
 7. **Run tools sequentially.** `poll_request()` dispatches each completed call on the UI thread. A handler returns structured data or an error message. The transcript records the activity, and the provider receives the result associated with the original tool-call ID.
 8. **Continue or finish.** If tools were called, the harness makes another model request. If the model returns a final reply without tools, the turn ends and any accumulated preview remains available for review.
 
-The prompt tells the model to inspect actual state, use discovered schemas, refresh context after mutations and finish all requested automatic steps without waiting for Apply between them. Local checks enforce schemas, scopes and freshness independently of those instructions.
+The prompt tells the model to inspect actual state, use discovered schemas, keep the context IDs it was given across its own edits and finish all requested automatic steps without waiting for Apply between them. Local checks enforce schemas, scopes and freshness independently of those instructions.
 
 ### Thread ownership
 
@@ -120,7 +120,7 @@ History is resent on subsequent requests. There is no automatic conversation sum
 
 Objects are addressed by stable slicer IDs rather than names or list positions. The active plate inventory accompanies every user turn, so a user does not need to select an object before asking for help. The settings tools infer a sole object when no ID is supplied. With multiple objects, they return a shared read-only overview until the model supplies a particular object's ID. Ambiguous user intent still requires clarification.
 
-Settings context, model context and slice identity are separate. Their identifiers must not be interchanged. An operation must use the ID returned by the corresponding inspection tool, and dependent edits must obtain fresh context after a change. This prevents a request prepared against old geometry or configuration from being applied to a different state.
+Settings context, model context and slice identity are separate. Their identifiers must not be interchanged. A context ID is the first 12 characters of a hash of the state it stands for: at the hash's full 64 characters the model miscopied one in about ten IDs. An operation must use an ID of its own kind: the model context ID given with each turn or returned by `get_model_context` for a model edit, the ID of `get_print_context` for a settings edit on that object. Both kinds stay valid across the assistant's own edits (`HeldContexts`): the application notes the project's fingerprint, without selection, after each of its edits and drops every held ID as soon as the project differs from that note. A refused model edit returns the current model context, so the next try needs no read. This prevents a request prepared against geometry or configuration that someone else changed from being applied to a different state, without charging the assistant a failed call and a read for each of its own edits.
 
 Model summaries expose dimensions and structure, but do not transmit triangle meshes. Visual evidence comes from explicitly attached images; the assistant does not automatically capture the viewport. The local geometry tools can still operate on the actual meshes held by the application.
 

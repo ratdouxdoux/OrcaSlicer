@@ -727,6 +727,13 @@ void MainFrame::toggle_ai_print_assistant()
 
 bool MainFrame::is_ai_print_assistant_shown() const { return m_ai_assistant != nullptr && m_ai_assistant->IsShown(); }
 
+void MainFrame::run_ai_print_assistant_script(const std::string& path)
+{
+    if (!is_ai_print_assistant_shown())
+        toggle_ai_print_assistant();
+    GUI::run_ai_print_assistant_script(m_ai_assistant, path);
+}
+
 void MainFrame::bind_diff_dialog()
 {
     auto get_tab = [](Preset::Type type) {

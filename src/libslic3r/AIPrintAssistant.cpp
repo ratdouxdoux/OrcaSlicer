@@ -192,7 +192,7 @@ std::string fingerprint(const json& basis, const Context& context, const ModelOb
         result.push_back(HEX[bytes[i] >> 4]);
         result.push_back(HEX[bytes[i] & 15]);
     }
-    return result;
+    return result.substr(0, CONTEXT_ID_LENGTH);
 }
 
 void validate_candidate(const Context& context, const DynamicPrintConfig& overrides, const t_config_option_keys& keys)
@@ -255,6 +255,13 @@ void populate_settings(Context& context)
     context.public_context["read_only_settings"] = std::move(read_only);
 }
 } // namespace
+
+std::string tidy_context_id(std::string id)
+{
+    id.erase(std::remove_if(id.begin(), id.end(), [](unsigned char c) { return std::isspace(c) || c == '"' || c == '\''; }), id.end());
+    std::transform(id.begin(), id.end(), id.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    return id;
+}
 
 Context capture_context(const DynamicPrintConfig& inherited,
                         const ModelObject&        object,
@@ -532,7 +539,7 @@ Proposal parse_proposal(const std::string& text)
     if (!document["schema_version"].is_number_integer() || document["schema_version"] != 2)
         throw std::runtime_error("The proposal uses an unsupported schema version.");
     Proposal proposal;
-    proposal.context_id  = string_field(document, "context_id", 64);
+    proposal.context_id  = tidy_context_id(string_field(document, "context_id", 64));
     proposal.object_id   = string_field(document, "object_id", 32, true);
     proposal.outcome     = string_field(document, "outcome", 32);
     proposal.explanation = string_field(document, "explanation", 8000);
@@ -552,11 +559,20 @@ Proposal parse_proposal(const std::string& text)
             throw std::runtime_error("Unknown print setting: " + key);
         auto value = change["value"];
         // Arrays and points use a JSON-encoded string on the wire; scalar strings
-        // remain literal (including G-code and percent-or-absolute values).
+        // remain literal (including G-code and percent-or-absolute values). An array
+        // sent as it is means the same, and so does one value for a setting that
+        // holds one per extruder: neither is worth a failed call. A wrong length
+        // is refused when the change is checked against the settings.
         if ((def->type & coVectorType) || def->type == coPoint || def->type == coPoint3) {
-            if (!value.is_string())
-                throw std::runtime_error("Array settings require a JSON-encoded array string.");
-            value = parse_json(value.get<std::string>());
+            if (value.is_string()) {
+                const auto decoded = json::parse(value.get_ref<const std::string&>(), nullptr, false);
+                if (!decoded.is_discarded())
+                    value = decoded;
+            }
+            if (!value.is_array() && (def->type & coVectorType))
+                value = json::array({value});
+            if (!value.is_array())
+                throw std::runtime_error("Point settings take an array, or a JSON-encoded array string.");
         }
         assign_setting(proposal.changes, key, value);
         ChangeNote note{string_field(change, "why", 400), string_field(change, "basis", 32), string_field(change, "reference", 400),
@@ -715,6 +731,32 @@ DynamicPrintConfig prepare_revert(const Context& current, const Transaction& tra
     return candidate;
 }
 
+// The settings Layer::is_perimeter_compatible compares: keep the two in step.
+bool splits_walls(const std::string& key)
+{
+    static const std::set<std::string> keys{"wall_filament", "wall_loops", "wall_sequence", "is_infill_first", "inner_wall_speed",
+                                            "outer_wall_speed", "small_perimeter_speed", "gap_infill_speed", "filter_out_gap_fill",
+                                            "detect_overhang_wall", "overhang_reverse", "overhang_reverse_threshold", "wall_direction",
+                                            "inner_wall_line_width", "outer_wall_line_width", "detect_thin_wall", "infill_wall_overlap",
+                                            "top_bottom_infill_wall_overlap", "seam_slope_type", "seam_slope_conditional",
+                                            "scarf_angle_threshold", "scarf_overhang_threshold", "scarf_joint_speed",
+                                            "scarf_joint_flow_ratio", "seam_slope_start_height", "seam_slope_entire_loop",
+                                            "seam_slope_min_length", "seam_slope_steps", "seam_slope_inner_walls"};
+    return keys.count(key) > 0;
+}
+
+// Per-region settings that the wall generator and the G-code writer read while
+// they make walls, and that the comparison above leaves out.
+bool shares_walls(const std::string& key)
+{
+    static const std::set<std::string> keys{"small_perimeter_threshold", "enable_overhang_speed", "overhang_1_4_speed", "overhang_2_4_speed",
+                                            "overhang_3_4_speed", "overhang_4_4_speed", "slowdown_for_curled_perimeters",
+                                            "only_one_wall_top", "min_width_top_surface", "only_one_wall_first_layer",
+                                            "alternate_extra_wall", "extra_perimeters_on_overhangs", "precise_outer_wall",
+                                            "overhang_reverse_internal_only", "wipe_on_loops", "wipe_before_external_loop", "seam_gap"};
+    return keys.count(key) > 0;
+}
+
 DynamicPrintConfig prepare_modifier_settings(const DynamicPrintConfig& object_settings, const DynamicPrintConfig& current, const json& settings)
 {
     if (!settings.is_object() || settings.empty() || settings.size() > 64)
@@ -740,6 +782,12 @@ DynamicPrintConfig prepare_modifier_settings(const DynamicPrintConfig& object_se
         // single value applies to all of them; an array must keep their count.
         const auto* inherited = dynamic_cast<const ConfigOptionVectorBase*>(object_settings.option(it.key()));
         json        value     = it.value();
+        // propose_settings takes arrays as text, and a value written that way here means the same.
+        if (inherited && value.is_string() && object_settings.option(it.key())->type() != coStrings) {
+            const auto decoded = json::parse(value.get_ref<const std::string&>(), nullptr, false);
+            if (decoded.is_array() || decoded.is_number())
+                value = decoded;
+        }
         if (inherited && !value.is_array())
             value = json(std::vector<json>(std::max<size_t>(1, inherited->size()), value));
         else if (inherited && value.size() != inherited->size())
@@ -750,6 +798,14 @@ DynamicPrintConfig prepare_modifier_settings(const DynamicPrintConfig& object_se
     Context context;
     context.inherited = object_settings;
     validate_candidate(context, result, keys);
+    // The modifier as a whole, with what it held before.
+    const auto held = result.keys();
+    if (std::none_of(held.begin(), held.end(), splits_walls))
+        for (const auto& key : keys)
+            if (shares_walls(key))
+                throw std::runtime_error(key + " cannot differ inside this modifier. The slicer builds a modifier's walls together with "
+                                               "the rest of the layer and prints them all with one region's value, so it would apply to the "
+                                               "whole layer or to nothing. Set it on the object with propose_settings.");
     return result;
 }
 } // namespace Slic3r::AIPrintAssistant

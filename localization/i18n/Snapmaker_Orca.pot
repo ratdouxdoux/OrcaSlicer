@@ -16878,6 +16878,11 @@ msgstr ""
 
 #: src/slic3r/GUI/AIPrintAssistantDialog.cpp
 #, c-format
+msgid "(was %dh %02dm)"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+#, c-format
 msgid "Slicing warnings: %d"
 msgstr ""
 
@@ -17063,4 +17068,286 @@ msgstr ""
 
 #: src/slic3r/GUI/AIPrintAssistantDialog.cpp
 msgid "AI assistant"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "1 setting changed"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+#, c-format
+msgid "%d settings changed"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+#, c-format
+msgid "On %s only"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "On this object only"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "In the shared preset, for every object that uses it"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "On"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Off"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Small effect on the print"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Medium effect on the print"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Large effect on the print"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "What these settings do"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+#, c-format
+msgid "Based on: %s"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Recommended"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+#, c-format
+msgid "You chose: %s"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "The measurements behind this"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "What it costs"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Print time"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Printed height"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "No change"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Nothing lost"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+#, c-format
+msgid "%s mm lost"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+#, c-format
+msgid "Before these changes: %s, %s"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "All the numbers"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Before"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "After"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Change"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Filament, g"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Filament, mm³"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Printed height, mm"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Time by kind of line"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Why supports are advised"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Feature"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Reason"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Measured"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Limit"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Overhang, degrees from vertical"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Bridge span, mm"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Starts in mid-air"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+#, c-format
+msgid "And %d more of the same kinds."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Undersides supports would mark"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Area, mm²"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Height, mm"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Kept clean by"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Turning the object"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Blocking supports there"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+#, c-format
+msgid "%d overhangs are too small to need support and are not counted."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+#, c-format
+msgid "%d s"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+#, c-format
+msgid "%d min"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+#, c-format
+msgid "%d h %02d m"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Bridge speed"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Jerk"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "No settings changed"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+#, c-format
+msgid "Tried and put back: %s"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Each colour is a place marked on the model. Click an option to turn the view to its place."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Show where this setting is"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Show where this is"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "This is not in the window of this version."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "That is not in the window as it is now."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Its page is open, but the setting is not shown there now."
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+#, c-format
+msgid "Shown: %s"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Showed where it is"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+#, c-format
+msgid "Settings of %s"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Process settings"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Toolbar of the 3D view"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Where it is"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Step by step"
+msgstr ""
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Shown in the window."
 msgstr ""

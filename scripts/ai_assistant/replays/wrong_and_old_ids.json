@@ -1,0 +1,29 @@
+[
+  {
+    "calls": [
+      { "name": "get_model_features", "arguments": { "object_id": "$object" } },
+      { "name": "get_print_context", "arguments": { "object_id": "$object" } },
+      { "name": "list_model_tools", "arguments": {} },
+      { "name": "propose_model_operation",
+        "arguments": { "context_id": "0000000000000000000000000000000000000000000000000000000000000000", "object_id": "$object", "operation": "add_feature_modifier", "volume_id": "",
+                       "parameters": { "feature_id": "overhang-1", "name": "Blocker after a refused id", "shape": "mesh", "type": "support_blocker" } } },
+      { "name": "propose_model_operation",
+        "arguments": { "context_id": "$model", "object_id": "$object", "operation": "add_feature_modifier", "volume_id": "",
+                       "parameters": { "feature_id": "overhang-1", "name": "Blocker after a refused id", "shape": "mesh", "type": "support_blocker" } } },
+      { "name": "propose_model_operation",
+        "arguments": { "context_id": "$settings", "object_id": "$object", "operation": "add_feature_modifier", "volume_id": "",
+                       "parameters": { "feature_id": "overhang-2", "name": "Blocker with a settings id", "shape": "mesh", "type": "support_blocker" } } },
+      { "name": "propose_settings",
+        "arguments": { "schema_version": 2, "context_id": "$settings", "object_id": "$object", "outcome": "propose_changes", "explanation": "Supports for both undersides.",
+                       "changes": [ { "key": "enable_support", "value": true, "why": "Both undersides hang in the air.", "basis": "feature", "reference": "overhang-1", "impact": "medium" },
+                                    { "key": "bridge_speed", "value": 30, "why": "One value for an array setting.", "basis": "user_request", "reference": "Slow the bridges.", "impact": "small" } ] } },
+      { "name": "propose_settings",
+        "arguments": { "schema_version": 2, "context_id": "$settings", "object_id": "$object", "outcome": "propose_changes", "explanation": "A second change with the id read before the first.",
+                       "changes": [ { "key": "max_bridge_length", "value": 10, "why": "Only long bridges get support.", "basis": "user_request", "reference": "As the experts advise.", "impact": "small" } ] } },
+      { "name": "propose_settings",
+        "arguments": { "schema_version": 2, "context_id": "0000000000000000000000000000000000000000000000000000000000000000", "object_id": "$object", "outcome": "propose_changes", "explanation": "A change sent with an ID that was never given.",
+                       "changes": [ { "key": "wall_loops", "value": 3, "why": "A third wall.", "basis": "user_request", "reference": "Make it stronger.", "impact": "small" } ] } },
+      { "name": "slice_plate", "arguments": {} }
+    ]
+  }
+]

@@ -54,6 +54,19 @@ TEST_CASE("Assistant Markdown does not load HTML images files or executable link
          {"file:///C:/private", "javascript:alert(1)", "https://", "https://a\nmalicious", "https://a\\b", "data:text/html,bad"})
         CHECK_FALSE(AI::chat_markdown_web_link(url));
     CHECK(AI::chat_markdown_web_link("https://example.org/help"));
+    // A setting, tool, view or place of the application is a link too: the chat shows where it
+    // is. A tester who asked for a guide to the settings that matter got text with nothing to click.
+    const auto guide = AI::chat_markdown_html("Start with [Layer height](setting:layer_height), then [painting](tool:paint_supports) "
+                                              "and [the preview](view:preview). Not [this](setting:../etc) or [that](page:home).");
+    CHECK(guide.find("<a href=\"setting:layer_height\">Layer height</a>") != std::string::npos);
+    CHECK(guide.find("<a href=\"tool:paint_supports\">painting</a>") != std::string::npos);
+    CHECK(guide.find("<a href=\"view:preview\">the preview</a>") != std::string::npos);
+    CHECK(guide.find("href=\"setting:../etc\"") == std::string::npos);
+    CHECK(guide.find("href=\"page:home\"") == std::string::npos);
+    for (const auto* url : {"setting:", "setting:Layer_Height", "setting:a b", "tool:x\"y", "page:home", "settinglayer_height"})
+        CHECK_FALSE(AI::chat_markdown_app_link(url));
+    CHECK(AI::chat_markdown_app_link("place:slice_button"));
+    CHECK_FALSE(AI::chat_markdown_web_link("setting:layer_height"));
 }
 
 TEST_CASE("Assistant tables preserve escaped and inline-code pipes and adapt to narrow panels", "[AIPrintAssistant][fast]")
@@ -74,6 +87,10 @@ TEST_CASE("Assistant tables preserve escaped and inline-code pipes and adapt to 
     CHECK(compact.find("<b>Why:</b> A reason") != std::string::npos);
     CHECK(compact.find("bgcolor=\"#202020\"") != std::string::npos);
     CHECK(compact.find("color=\"#EFEFEF\"") != std::string::npos);
+    // A first column without a heading holds the name of each row.
+    const auto named = AI::chat_markdown_html("| | Before | After |\n|---|---|---|\n| Layers | 499 | 501 |\n", narrow);
+    CHECK(named.find("<b>Layers</b><br><b>Before:</b> 499") != std::string::npos);
+    CHECK(named.find("<b>:</b>") == std::string::npos);
 }
 
 TEST_CASE("Assistant Markdown supports nested lists quotes and incomplete streamed blocks", "[AIPrintAssistant][fast]")

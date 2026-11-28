@@ -4,6 +4,7 @@
 #include <set>
 
 #include "libslic3r/AIPrintAssistant.hpp"
+#include "libslic3r/Layer.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/Preset.hpp"
@@ -63,7 +64,7 @@ TEST_CASE("Assistant exports a bounded settings catalog without unrelated config
     const auto context = fixture.context();
     CHECK(context.public_context["settings"].size() > 200);
     CHECK(context.public_context["dimensions_mm"] == json({10., 10., 10.}));
-    CHECK(context.id.size() == 64);
+    CHECK(context.id.size() == AI::CONTEXT_ID_LENGTH);
     CHECK(context.public_context.dump().find("sentinel") == std::string::npos);
     for (const auto& entry : context.public_context["settings"]) {
         CHECK(entry["scope"] == "object");
@@ -132,8 +133,93 @@ TEST_CASE("Assistant never edits printer settings", "[AIPrintAssistant][fast]")
         CHECK(system.find("advice.supports.needed") != std::string::npos);
         CHECK(system.find("advice.supports.block_inside") != std::string::npos);
         CHECK(system.find("advice.brim.decision") != std::string::npos);
-        CHECK(system.find("Reply in the language of the user's latest message") != std::string::npos);
+        CHECK(system.find("Each turn's application context has reply_language") != std::string::npos);
+        // What went wrong on the FDM test piece: a modifier per kind of feature whatever the setting,
+        // wall settings where they cut the part, a cost called small before it was measured.
+        CHECK(system.find("Everything that gets the same settings goes into one modifier") != std::string::npos);
+        CHECK(system.find("cut_through_solid_mm is 0") != std::string::npos);
+        CHECK(system.find("small_perimeter_threshold is a radius") != std::string::npos);
+        CHECK(system.find("Measure what your changes do instead of estimating it") != std::string::npos);
+        CHECK(system.find("compared_with_first_slice") != std::string::npos);
+        CHECK(system.find("never call a cost in time or material small or large") != std::string::npos);
+        CHECK(system.find("advice.supports.test_piece") != std::string::npos);
+        CHECK(system.find("Unless test_piece is true, leaving supports off is not an option to offer") != std::string::npos);
+        CHECK(system.find("Make one modifier for each kind of feature you tune") == std::string::npos);
+        // What went wrong on the Stanford Bunny: a card that offered to keep "one face" clean and a second
+        // question about which, a saving in minutes that no pair of slices showed, and reads of the model
+        // context after every edit of its own.
+        CHECK(system.find("Give the surfaces an option each") != std::string::npos);
+        CHECK(system.find("do not follow the card with a question about which one") != std::string::npos);
+        CHECK(system.find("Write surface or underside, not face") != std::string::npos);
+        CHECK(system.find("offer exactly two options: keep the orientation") == std::string::npos);
+        CHECK(system.find("is one between two slices you have, and you say which two") != std::string::npos);
+        CHECK(system.find("the context IDs you were given stay valid until someone else changes the project") != std::string::npos);
+        CHECK(system.find("A refused ID comes back with the current one attached, as model_context or settings_context") != std::string::npos);
+        // What the scripted runs showed: ironing added to flat tops in most runs, against the knowledge
+        // base's own cases, and the wall generator changed on a tolerance test.
+        CHECK(system.find("Do not turn ironing on to tune quality") != std::string::npos);
+        CHECK(system.find("ironing on a flat_top") == std::string::npos);
+        CHECK(system.find("Leave wall_generator, the wall order and the line widths as they are") != std::string::npos);
+        CHECK(system.find("when nothing calls for one, change nothing and say so") != std::string::npos);
+        // The cards carry the numbers and the settings; the reply is for a beginner to read.
+        CHECK(system.find("do not repeat those totals") != std::string::npos);
+        CHECK(system.find("Noticed, not changed") != std::string::npos);
+        CHECK(system.find("without warning codes, setting keys or the names of your sources") != std::string::npos);
+        // After the user chose which surface to keep clean, a second card asked how.
+        CHECK(system.find("do what its keep_clean says, and do not ask how") != std::string::npos);
+        CHECK(system.find("use model_context_id from the turn's application context") != std::string::npos);
+        CHECK(system.find("neither is accepted in place of the other") != std::string::npos);
+        CHECK(system.find("After every mutation read fresh context") == std::string::npos);
     }
+}
+
+TEST_CASE("Assistant names the reply language on every turn", "[AIPrintAssistant][fast]")
+{
+    // A tester writing English in an English application was answered in Russian:
+    // the language is now stated, not left to the model to guess.
+    // English is named outright, whatever the application's language: left to the model, an English
+    // request about a process preset was answered in German.
+    for (const auto* app : {"en_US", "de", "zh_CN"}) {
+        INFO(app);
+        CHECK(AI::reply_language_rule("Tune the bridges on this test model", app) == "The user wrote in English. Reply in English.");
+        CHECK(AI::reply_language_rule("Use 3 wall loops for everything printed with this process preset, not only this object.", app) ==
+              "The user wrote in English. Reply in English.");
+        CHECK(AI::reply_language_rule("Why does it string?", app) == "The user wrote in English. Reply in English.");
+    }
+    // Another language in Latin letters is left to the message itself, with a fallback and never another script.
+    for (const auto* message : {"Optimiere die Druckqualität dieses Modells", "Optimise la qualité d'impression de ce modèle",
+                                "Optimaliseer de printkwaliteit van dit model", "Mejora la calidad de impresión de este modelo"}) {
+        INFO(message);
+        const auto other = AI::reply_language_rule(message, "en_US");
+        CHECK(other.find("Latin script") != std::string::npos);
+        CHECK(other.find("reply in English") != std::string::npos);
+        CHECK(other.find("Never reply in another script") != std::string::npos);
+    }
+    // A Latin-script message falls back to the application's language only when that is written in Latin letters too.
+    CHECK(AI::reply_language_rule("ok", "de").find("reply in German") != std::string::npos);
+    CHECK(AI::reply_language_rule("ok", "pt_BR").find("reply in Portuguese") != std::string::npos);
+    CHECK(AI::reply_language_rule("ok", "zh_CN").find("reply in English") != std::string::npos);
+    CHECK(AI::reply_language_rule("ok", "ru").find("reply in English") != std::string::npos);
+    CHECK(AI::reply_language_rule("ok", "xx_YY").find("reply in English") != std::string::npos);
+    // The script of the message decides when it is not Latin, whatever the application's language.
+    CHECK(AI::reply_language_rule("根据模型特征帮我优化打印质量", "en_US") == "The user wrote in Chinese. Reply in Chinese.");
+    CHECK(AI::reply_language_rule("ブリッジの設定を調整して", "en_US") == "The user wrote in Japanese. Reply in Japanese.");
+    CHECK(AI::reply_language_rule("브리지를 조정해 주세요", "en_US") == "The user wrote in Korean. Reply in Korean.");
+    CHECK(AI::reply_language_rule("Настрой мосты", "en_US") == "The user wrote in Cyrillic script. Reply in the language of their message.");
+    // A setting key or a product name inside a Chinese sentence does not make it Latin.
+    CHECK(AI::reply_language_rule("把 bridge_flow 调到 1.5", "en_US") == "The user wrote in Chinese. Reply in Chinese.");
+    CHECK(AI::reply_language_rule("请把这个模型的 bridge_flow 调高一些", "en_US") == "The user wrote in Chinese. Reply in Chinese.");
+    CHECK(AI::reply_language_rule("帮我优化 Autodesk FDM test model 的桥接", "en_US") == "The user wrote in Chinese. Reply in Chinese.");
+    // One quoted word in an English sentence does not turn the reply.
+    CHECK(AI::reply_language_rule("What does the setting 支撑 mean in this profile?", "en_US") == "The user wrote in English. Reply in English.");
+    CHECK(AI::reply_language_rule("Why is the label Ж shown here", "en_US") == "The user wrote in English. Reply in English.");
+    // Nothing to read: images only, or numbers.
+    CHECK(AI::reply_language_rule("", "zh_CN") == "Reply in Simplified Chinese, the application's language.");
+    CHECK(AI::reply_language_rule("0.2 / 215", "fr") == "Reply in French, the application's language.");
+
+    const auto turn = AI::chat_turn_message(AI::Provider::OpenRouter, "Tune the bridges", {}, nullptr, json::object(), "en_US");
+    CHECK(turn.dump().find("reply_language") != std::string::npos);
+    CHECK(turn.dump().find("Reply in English") != std::string::npos);
 }
 
 TEST_CASE("Assistant lists what the user changed from the preset", "[AIPrintAssistant][fast]")
@@ -180,6 +266,73 @@ TEST_CASE("Assistant lists what the user changed from the preset", "[AIPrintAssi
     CHECK(AI::filament_temperature_check(petg).is_null());
 }
 
+TEST_CASE("Assistant points at things in the window step by step", "[AIPrintAssistant][fast]")
+{
+    // A tester asked for the assistant to show where a setting is and to teach by pointing: steps
+    // that each name something in the window, which the app brings into sight and frames.
+    const json arguments = {{"title", "Blocking supports by hand"},
+                            {"steps",
+                             {{{"kind", "tool"}, {"id", "paint_supports"}, {"text", "Open the support painting tool."}},
+                              {{"kind", "setting"}, {"id", "enable_support"}, {"object_id", "67"}, {"text", " Supports are\nswitched on here. "}},
+                              {{"kind", "place"}, {"id", "slice_button"}, {"text", "Slice to see the result."}}}}};
+    const auto guide = AI::parse_guide(arguments);
+    CHECK(guide.title == "Blocking supports by hand");
+    REQUIRE(guide.steps.size() == 3);
+    CHECK(guide.steps[0].kind == "tool");
+    CHECK(guide.steps[0].id == "paint_supports");
+    CHECK(guide.steps[0].object_id.empty());
+    // Shown on the card as single lines.
+    CHECK(guide.steps[1].text == "Supports are switched on here.");
+    CHECK(guide.steps[1].object_id == "67");
+
+    auto broken = [&](const std::function<void(json&)>& change) {
+        json copy = arguments;
+        change(copy);
+        return copy;
+    };
+    CHECK_THROWS(AI::parse_guide(json::array()));
+    CHECK_THROWS(AI::parse_guide(broken([](json& a) { a.erase("title"); })));
+    CHECK_THROWS(AI::parse_guide(broken([](json& a) { a["steps"] = json::array(); })));
+    CHECK_THROWS(AI::parse_guide(broken([](json& a) { a["note"] = "x"; })));
+    CHECK_THROWS(AI::parse_guide(broken([](json& a) { a["steps"][0].erase("text"); })));
+    CHECK_THROWS(AI::parse_guide(broken([](json& a) { a["steps"][0]["kind"] = "button"; })));
+    CHECK_THROWS(AI::parse_guide(broken([](json& a) { a["steps"][0]["object_id"] = "67"; })));
+    CHECK_THROWS(AI::parse_guide(broken([](json& a) {
+        for (int i = 0; i < 6; ++i)
+            a["steps"].push_back({{"kind", "view"}, {"id", "preview"}, {"text", "Look."}});
+    })));
+    // A name that does not exist is refused with the names that do, so that the next try can pick one.
+    try {
+        AI::parse_guide(broken([](json& a) { a["steps"][0]["id"] = "support_painter"; }));
+        FAIL("An unknown tool name was accepted.");
+    } catch (const std::exception& error) {
+        CHECK(std::string(error.what()).find("paint_supports") != std::string::npos);
+        // And what to do when none of them is the thing meant: not the nearest one.
+        CHECK(std::string(error.what()).find("make the step a note") != std::string::npos);
+    }
+    // The colour mixing section and the buttons of filament management have names. A tester asked
+    // where colour mixing is: the assistant had no name for it, its own was refused, and it pointed
+    // at the filament presets beside it.
+    for (const char* place : {"color_mixing", "color_mixing_add", "color_mixing_match", "flushing_volumes", "filament_preset"})
+        CHECK(AI::app_guide_targets()["place"].contains(place));
+    CHECK_NOTHROW(AI::parse_guide(broken([](json& a) { a["steps"][2]["id"] = "color_mixing_add"; })));
+    // A step about something that has no name is a note: told in words, pointed at nothing.
+    const auto noted = AI::parse_guide(broken([](json& a) { a["steps"].push_back({{"kind", "note"}, {"text", " Pick the two filaments in the dialog. "}}); }));
+    REQUIRE(noted.steps.size() == 4);
+    CHECK(noted.steps[3].kind == "note");
+    CHECK(noted.steps[3].id.empty());
+    CHECK(noted.steps[3].text == "Pick the two filaments in the dialog.");
+    // An id sent with a note is dropped, an object with it is refused, and every other kind keeps needing its id.
+    CHECK(AI::parse_guide(broken([](json& a) { a["steps"][0] = {{"kind", "note"}, {"id", "filament_preset"}, {"text", "Over here."}}; })).steps[0].id.empty());
+    CHECK_THROWS(AI::parse_guide(broken([](json& a) { a["steps"][0] = {{"kind", "note"}, {"object_id", "67"}, {"text", "Over here."}}; })));
+    CHECK_THROWS(AI::parse_guide(broken([](json& a) { a["steps"][0].erase("id"); })));
+    CHECK_THROWS(AI::parse_guide(broken([](json& a) { a["steps"][0] = {{"kind", "note"}}; })));
+    // A setting's key is checked where it is shown, against the settings of the running application.
+    CHECK_NOTHROW(AI::parse_guide(broken([](json& a) { a["steps"][1]["id"] = "not_a_setting"; })));
+    // Steps written as the text of an array are the same steps.
+    CHECK(AI::parse_guide(broken([](json& a) { a["steps"] = a["steps"].dump(); })).steps.size() == 3);
+}
+
 TEST_CASE("Assistant puts decisions to the user as options", "[AIPrintAssistant][fast]")
 {
     const json arguments = {{"question", "Supports would touch the curved face.\nHow should it print?"},
@@ -210,6 +363,38 @@ TEST_CASE("Assistant puts decisions to the user as options", "[AIPrintAssistant]
     CHECK_THROWS(AI::parse_user_question(broken([](json& a) { a["options"][0].erase("cost"); })));
     CHECK_THROWS(AI::parse_user_question(broken([](json& a) { a["options"][0]["note"] = "x"; })));
     CHECK_THROWS(AI::parse_user_question(broken([](json& a) { a["default"] = 1; })));
+    // Options written as the text of an array, as array settings are, are the same options: on the
+    // bunny that form cost a call to "ask_user takes a question and options".
+    const auto as_text = AI::parse_user_question(broken([](json& a) { a["options"] = a["options"].dump(); }));
+    REQUIRE(as_text.options.size() == 2);
+    CHECK(as_text.options[1].label == "Turn it over");
+    CHECK_THROWS(AI::parse_user_question(broken([](json& a) { a["options"] = "two options"; })));
+    // An option can name the features it is about, which the app marks on the model: a tester
+    // could not tell from "the underside at the back left, 84-90 mm up" where on a bunny that was.
+    CHECK(question.object_id.empty());
+    CHECK(question.options[0].feature_ids.empty());
+    const auto marked = AI::parse_user_question(broken([](json& a) {
+        a["object_id"]                  = "67";
+        a["options"][0]["feature_ids"] = {"overhang-1", "overhang-2", "overhang-1"};
+        a["options"][1]["feature_ids"] = "overhang-2";
+    }));
+    CHECK(marked.object_id == "67");
+    CHECK(marked.options[0].feature_ids == std::vector<std::string>{"overhang-1", "overhang-2"});
+    CHECK(marked.options[1].feature_ids == std::vector<std::string>{"overhang-2"});
+    CHECK_THROWS(AI::parse_user_question(broken([](json& a) { a["options"][0]["feature_ids"] = 3; })));
+    CHECK_THROWS(AI::parse_user_question(broken([](json& a) { a["options"][0]["feature_ids"] = {1, 2}; })));
+    // And the settings it is about, which get a button on the option that shows where each is: a
+    // tester who asked how to increase tolerances got options about two settings and no way to see them.
+    const auto located = AI::parse_user_question(broken([](json& a) {
+        a["options"][0]["setting_keys"] = {"xy_hole_compensation", "xy_hole_compensation"};
+        a["options"][1]["setting_keys"] = "xy_contour_compensation";
+        a["options"][1]["feature_ids"]  = {"overhang-1"};
+    }));
+    CHECK(located.options[0].setting_keys == std::vector<std::string>{"xy_hole_compensation"});
+    CHECK(located.options[1].setting_keys == std::vector<std::string>{"xy_contour_compensation"});
+    CHECK(located.options[1].feature_ids == std::vector<std::string>{"overhang-1"});
+    CHECK(question.options[0].setting_keys.empty());
+    CHECK_THROWS(AI::parse_user_question(broken([](json& a) { a["options"][0]["setting_keys"] = {"a", "b", "c", "d", "e"}; })));
 
     for (const auto provider : {AI::Provider::OpenRouter, AI::Provider::Anthropic}) {
         const auto request = json::parse(AI::make_chat_request(provider, AI::provider_info(provider).default_model,
@@ -230,6 +415,29 @@ TEST_CASE("Assistant puts decisions to the user as options", "[AIPrintAssistant]
         const std::string system = AI::uses_chat_completions(provider) ? request["messages"][0]["content"].get<std::string>() :
                                                                          request["system"][0]["text"].get<std::string>();
         CHECK(system.find("call ask_user with the options") != std::string::npos);
+        CHECK(system.find("so that the app marks each surface on the model") != std::string::npos);
+        CHECK(system.find("show them with show_in_app instead of describing the way there") != std::string::npos);
+        CHECK(system.find("asks to be shown and told, not for a change") != std::string::npos);
+        CHECK(system.find("do not answer it with a page of text alone") != std::string::npos);
+        CHECK(system.find("do not point at something near it") != std::string::npos);
+        CHECK(system.find("[Layer height](setting:layer_height)") != std::string::npos);
+        CHECK(system.find("never offer telling them where a setting is as one of a card's options") != std::string::npos);
+        // The tool that points at things in the window lists what it can point at.
+        size_t guides = 0;
+        for (const auto& tool : request["tools"]) {
+            const auto& definition = AI::uses_chat_completions(provider) ? tool["function"] : tool;
+            if (definition["name"] != "show_in_app")
+                continue;
+            ++guides;
+            const auto  text   = definition["description"].get<std::string>();
+            const auto& schema = AI::uses_chat_completions(provider) ? definition["parameters"] : definition["input_schema"];
+            CHECK(schema["required"] == json({"title", "steps"}));
+            CHECK(schema["properties"]["steps"]["maxItems"] == 8);
+            for (const auto& [kind, items] : AI::app_guide_targets().items())
+                for (const auto& [name, what] : items.items())
+                    CHECK(text.find(" " + name + " (") != std::string::npos);
+        }
+        CHECK(guides == 1);
     }
 }
 
@@ -402,6 +610,30 @@ TEST_CASE("Assistant preserves vector cardinality nullable overrides and percent
     AI::Transaction transaction;
     CHECK_THROWS(AI::prepare_apply(context, proposal, transaction));
     CHECK(transaction.changed_keys.empty());
+}
+
+TEST_CASE("Assistant takes an array setting as an array, as its text or as one value", "[AIPrintAssistant][fast]")
+{
+    // On two test pieces the model sent small_perimeter_threshold as [1.3] and bridge_speed as 40, and
+    // lost a call each time to "Array settings require a JSON-encoded array string". They all mean the same.
+    Fixture    fixture;
+    const auto context = AI::capture_context(fixture.inherited, *fixture.object);
+    auto       speed   = [&](const json& value) {
+        return AI::parse_proposal(proposal_json(context, {{{"key", "bridge_speed"}, {"value", value}}}).dump()).changes.opt_serialize("bridge_speed");
+    };
+    CHECK(speed("[12]") == "12");
+    CHECK(speed(json::array({12})) == "12");
+    CHECK(speed(12) == "12");
+    CHECK(speed("12") == "12");
+    // A number written as text is that number, for a setting that holds one: on the bunny
+    // max_bridge_length as "10" cost a call to "Expected a JSON number".
+    auto length = [&](const json& value) {
+        return AI::parse_proposal(proposal_json(context, {{{"key", "max_bridge_length"}, {"value", value}}}).dump()).changes.opt_serialize("max_bridge_length");
+    };
+    CHECK(length("10") == length(10));
+    CHECK(length("7.5") == length(7.5));
+    CHECK_THROWS(length("ten"));
+    CHECK_THROWS(length("10 mm"));
 }
 
 TEST_CASE("Assistant preset context tracks target identity independently of object overrides", "[AIPrintAssistant][fast]")
@@ -700,19 +932,121 @@ TEST_CASE("Assistant modifier settings accept per-region keys only", "[AIPrintAs
     CHECK_THROWS(AI::prepare_modifier_settings(defaults, {}, json::object()));
 }
 
+namespace {
+// Gives a setting another value than it has, whatever its type; false when it has none to give.
+bool make_different(ConfigOption& option)
+{
+    if (auto* flag = dynamic_cast<ConfigOptionBool*>(&option))
+        flag->value = !flag->value;
+    else if (auto* number = dynamic_cast<ConfigOptionFloat*>(&option))
+        number->value += 1.;
+    else if (auto* either = dynamic_cast<ConfigOptionFloatOrPercent*>(&option))
+        either->value += 1.;
+    else if (auto* numbers = dynamic_cast<ConfigOptionFloats*>(&option))
+        numbers->values.empty() ? numbers->values.push_back(1.) : void(numbers->values.front() += 1.);
+    else if (auto* eithers = dynamic_cast<ConfigOptionFloatsOrPercents*>(&option))
+        eithers->values.empty() ? eithers->values.push_back({1., false}) : void(eithers->values.front().value += 1.);
+    else if (auto* counts = dynamic_cast<ConfigOptionInts*>(&option))
+        counts->values.empty() ? counts->values.push_back(1) : void(counts->values.front() = counts->values.front() == 0 ? 1 : 0);
+    else if (auto* flags = dynamic_cast<ConfigOptionBools*>(&option))
+        flags->values.empty() ? flags->values.push_back(1) : void(flags->values.front() = !flags->values.front());
+    else if (auto* text = dynamic_cast<ConfigOptionString*>(&option))
+        text->value += "x";
+    else if (option.type() == coInt || option.type() == coEnum)
+        option.setInt(option.getInt() == 0 ? 1 : 0);
+    else
+        return false;
+    return true;
+}
+} // namespace
+
+TEST_CASE("Assistant's wall-splitting settings are the ones the slicer builds separate walls for", "[AIPrintAssistant][fast]")
+{
+    // The slicer's own test, one setting at a time: if its list changes, this says which setting moved.
+    const PrintRegionConfig& base = PrintRegionConfig::defaults();
+    std::vector<std::string> apart_but_not_listed, listed_but_together, not_tried;
+    size_t                   tried = 0;
+    for (const auto& key : base.keys()) {
+        PrintRegionConfig other = base;
+        if (!make_different(*other.option(key))) {
+            not_tried.push_back(key);
+            continue;
+        }
+        ++tried;
+        const bool apart = !Layer::is_perimeter_compatible(PrintRegion(base), PrintRegion(other));
+        if (apart && !AI::splits_walls(key))
+            apart_but_not_listed.push_back(key);
+        if (!apart && AI::splits_walls(key))
+            listed_but_together.push_back(key);
+    }
+    CHECK(tried > 100);
+    CHECK(apart_but_not_listed == std::vector<std::string>{});
+    CHECK(listed_but_together == std::vector<std::string>{});
+    for (const auto& key : not_tried) {
+        INFO(key);
+        CHECK_FALSE(AI::splits_walls(key));
+    }
+    // A setting is in one list at most.
+    for (const auto& key : base.keys()) {
+        INFO(key);
+        const bool in_both = AI::splits_walls(key) && AI::shares_walls(key);
+        CHECK_FALSE(in_both);
+    }
+}
+
+TEST_CASE("Assistant knows what the slicer does with wall settings in a modifier", "[AIPrintAssistant][fast]")
+{
+    const auto defaults = DynamicPrintConfig::full_print_config();
+    // Regions that differ in these get walls of their own, split along the modifier's cut.
+    CHECK(AI::splits_walls("detect_thin_wall"));
+    CHECK(AI::splits_walls("outer_wall_speed"));
+    CHECK(AI::splits_walls("wall_loops"));
+    CHECK_FALSE(AI::splits_walls("bridge_flow"));
+    CHECK_FALSE(AI::splits_walls("sparse_infill_density"));
+    CHECK_FALSE(AI::splits_walls("small_perimeter_threshold"));
+    // These are read once for all the walls that a layer's regions share. On the FDM test
+    // piece a modifier holding only small_perimeter_threshold slowed the walls of 2 layers in 1149.
+    CHECK(AI::shares_walls("small_perimeter_threshold"));
+    CHECK(AI::shares_walls("overhang_4_4_speed"));
+    CHECK_FALSE(AI::shares_walls("outer_wall_speed"));
+    CHECK_FALSE(AI::shares_walls("bridge_speed"));
+    std::string refusal;
+    try {
+        AI::prepare_modifier_settings(defaults, {}, {{"small_perimeter_threshold", 2}});
+    } catch (const std::exception& error) {
+        refusal = error.what();
+    }
+    CHECK(refusal.find("small_perimeter_threshold cannot differ inside this modifier") == 0);
+    CHECK(refusal.find("Set it on the object") != std::string::npos);
+    CHECK_THROWS(AI::prepare_modifier_settings(defaults, {}, {{"overhang_4_4_speed", 12}}));
+    // What fills a region is kept to the modifier.
+    CHECK_NOTHROW(AI::prepare_modifier_settings(defaults, {}, {{"bridge_flow", 1.2}, {"bridge_speed", 20}}));
+    // An array written as text, as propose_settings takes it, means the same here: on the FDM test
+    // piece "[10]" cost a call to "Expected a JSON number for bridge_speed".
+    const auto as_number = AI::prepare_modifier_settings(defaults, {}, {{"bridge_speed", 20}}).opt_serialize("bridge_speed");
+    CHECK(AI::prepare_modifier_settings(defaults, {}, {{"bridge_speed", "[20]"}}).opt_serialize("bridge_speed") == as_number);
+    CHECK(AI::prepare_modifier_settings(defaults, {}, {{"bridge_speed", "20"}}).opt_serialize("bridge_speed") == as_number);
+    CHECK_THROWS(AI::prepare_modifier_settings(defaults, {}, {{"bridge_speed", "fast"}}));
+    // With a setting that gives the modifier walls of its own, the others apply to those walls.
+    CHECK_NOTHROW(AI::prepare_modifier_settings(defaults, {}, {{"small_perimeter_threshold", 2}, {"outer_wall_speed", 25}}));
+    const auto walls = AI::prepare_modifier_settings(defaults, {}, {{"outer_wall_speed", 25}});
+    CHECK_NOTHROW(AI::prepare_modifier_settings(defaults, walls, {{"small_perimeter_threshold", 2}}));
+}
+
 TEST_CASE("Assistant strictly parses untrusted changes", "[AIPrintAssistant][fast]")
 {
     Fixture fixture;
     auto    document = proposal_json(fixture.context(), {{{"key", "min_feature_size"}, {"value", 15}}});
     SECTION("Unknown setting") { document["changes"][0]["key"] = "invented_setting"; }
-    SECTION("Machine setting") { document["changes"][0]["key"] = "nozzle_diameter"; }
+    // A machine setting parses, one value standing for its array, and is refused when applied:
+    // "Assistant never edits printer settings" covers that.
     SECTION("Credential")
     {
         document["changes"][0]["key"]   = "printhost_apikey";
         document["changes"][0]["value"] = "secret";
     }
-    SECTION("Numeric string") { document["changes"][0]["value"] = "15"; }
     SECTION("Percent string") { document["changes"][0]["value"] = "15%"; }
+    SECTION("Text that is not a number") { document["changes"][0]["value"] = "15 or so"; }
     SECTION("Boolean instead of number") { document["changes"][0]["value"] = true; }
     SECTION("Below range") { document["changes"][0]["value"] = -1; }
     SECTION("Above range") { document["changes"][0]["value"] = 1e100; }
@@ -809,7 +1143,7 @@ TEST_CASE("Assistant chat requests retain conversation and images without exposi
         const auto request = json::parse(body);
         CHECK(body.find("secret-sentinel") == std::string::npos);
         CHECK(request["stream"] == true);
-        CHECK(request["tools"].size() == 15);
+        CHECK(request["tools"].size() == 16);
         CHECK(request["messages"].back()["content"][0]["text"] == "On the top surface.");
         CHECK(body.find("Where do they appear?") != std::string::npos);
         CHECK_FALSE(request.contains("response_format"));
@@ -1030,7 +1364,7 @@ TEST_CASE("Assistant BigModel routes use GLM requests without OpenRouter paramet
             CHECK_FALSE(request.contains("system"));
             CHECK_FALSE(request.contains("output_config"));
             CHECK_FALSE(request.contains("response_format"));
-            REQUIRE(request["tools"].size() == 15);
+            REQUIRE(request["tools"].size() == 16);
             for (const auto& tool : request["tools"]) {
                 CHECK(tool["type"] == "function");
                 CHECK(tool["function"]["parameters"].is_object());
@@ -1084,7 +1418,7 @@ TEST_CASE("Assistant company gateway speaks each model's own dialect over one en
     CHECK(request["stream"] == true);
     CHECK(request["tool_choice"] == "auto");
     CHECK(request["max_tokens"] == 64000);
-    CHECK(request["tools"].size() == 15);
+    CHECK(request["tools"].size() == 16);
     for (const char* absent : {"provider", "system", "cache_control", "response_format"}) {
         INFO(absent);
         CHECK_FALSE(request.contains(absent));
@@ -1444,7 +1778,7 @@ TEST_CASE("Assistant shared settings inspection works without an object and cann
         CHECK(context.read_only);
         CHECK(context.object_id.invalid());
         CHECK(context.public_context["object_id"] == "");
-        CHECK(context.id.size() == 64);
+        CHECK(context.id.size() == AI::CONTEXT_ID_LENGTH);
         CHECK(context.public_context.dump().find("sentinel") == std::string::npos);
         CHECK(context.editable_keys.size() > 20);
         CHECK_NOTHROW(AI::run_read_tool(context, {"r", "get_print_context", json::object()}));
@@ -1488,6 +1822,12 @@ TEST_CASE("Assistant attaches plate inventory to each turn and exposes object se
         const auto text  = turn["content"].back()["text"].get<std::string>();
         const auto state = json::parse(text.substr(text.find('\n') + 1));
         CHECK(state["plate_context"] == plate);
+        // The id for the turn's model edits goes out with the inventory, so the model neither has
+        // to ask for one before its first edit nor takes the settings id for it.
+        CHECK_FALSE(state.contains("model_context_id"));
+        const auto with_id = AI::chat_turn_message(provider, "Fix the cube", {}, nullptr, plate, "en_US", "model-id");
+        const auto id_text = with_id["content"].back()["text"].get<std::string>();
+        CHECK(json::parse(id_text.substr(id_text.find('\n') + 1))["model_context_id"] == "model-id");
         const auto request   = json::parse(AI::make_chat_request(provider, AI::provider_info(provider).default_model, json::array({turn})));
         int        selectors = 0;
         for (const auto& tool : request["tools"]) {

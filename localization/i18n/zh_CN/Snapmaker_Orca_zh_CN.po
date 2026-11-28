@@ -16148,6 +16148,10 @@ msgid "Estimated print time: %dh %02dm"
 msgstr "预计打印时间：%d 小时 %02d 分钟"
 
 #, c-format
+msgid "(was %dh %02dm)"
+msgstr "（之前为 %d 小时 %02d 分钟）"
+
+#, c-format
 msgid "Slicing warnings: %d"
 msgstr "切片警告：%d"
 
@@ -16289,3 +16293,218 @@ msgstr "加载助手方案"
 
 msgid "AI assistant"
 msgstr "AI 助手"
+
+msgid "1 setting changed"
+msgstr "已更改 1 项设置"
+
+#, c-format
+msgid "%d settings changed"
+msgstr "已更改 %d 项设置"
+
+#, c-format
+msgid "On %s only"
+msgstr "仅用于 %s"
+
+msgid "On this object only"
+msgstr "仅用于此对象"
+
+msgid "In the shared preset, for every object that uses it"
+msgstr "在共用预设中，对所有使用它的对象生效"
+
+msgid "On"
+msgstr "开"
+
+msgid "Off"
+msgstr "关"
+
+msgid "Small effect on the print"
+msgstr "对打印影响较小"
+
+msgid "Medium effect on the print"
+msgstr "对打印影响中等"
+
+msgid "Large effect on the print"
+msgstr "对打印影响较大"
+
+msgid "What these settings do"
+msgstr "这些设置的作用"
+
+#, c-format
+msgid "Based on: %s"
+msgstr "依据：%s"
+
+msgid "Recommended"
+msgstr "推荐"
+
+#, c-format
+msgid "You chose: %s"
+msgstr "您选择了：%s"
+
+msgid "The measurements behind this"
+msgstr "这背后的测量数据"
+
+msgid "What it costs"
+msgstr "代价"
+
+msgid "Print time"
+msgstr "打印时间"
+
+msgid "Printed height"
+msgstr "打印高度"
+
+msgid "No change"
+msgstr "无变化"
+
+msgid "Nothing lost"
+msgstr "没有损失"
+
+#, c-format
+msgid "%s mm lost"
+msgstr "损失 %s mm"
+
+#, c-format
+msgid "Before these changes: %s, %s"
+msgstr "更改前：%s，%s"
+
+msgid "All the numbers"
+msgstr "全部数据"
+
+msgid "Before"
+msgstr "之前"
+
+msgid "After"
+msgstr "之后"
+
+msgid "Change"
+msgstr "变化"
+
+msgid "Filament, g"
+msgstr "耗材，g"
+
+msgid "Filament, mm³"
+msgstr "耗材，mm³"
+
+msgid "Printed height, mm"
+msgstr "打印高度，mm"
+
+msgid "Time by kind of line"
+msgstr "各类线条的用时"
+
+msgid "Why supports are advised"
+msgstr "建议加支撑的原因"
+
+msgid "Feature"
+msgstr "特征"
+
+msgid "Reason"
+msgstr "原因"
+
+msgid "Measured"
+msgstr "测量值"
+
+msgid "Limit"
+msgstr "限值"
+
+msgid "Overhang, degrees from vertical"
+msgstr "悬垂，与竖直方向的夹角（度）"
+
+msgid "Bridge span, mm"
+msgstr "桥接跨度，mm"
+
+msgid "Starts in mid-air"
+msgstr "起始处悬空"
+
+#, c-format
+msgid "And %d more of the same kinds."
+msgstr "另有 %d 处同类情况。"
+
+msgid "Undersides supports would mark"
+msgstr "支撑会留下痕迹的底面"
+
+msgid "Area, mm²"
+msgstr "面积，mm²"
+
+msgid "Height, mm"
+msgstr "高度，mm"
+
+msgid "Kept clean by"
+msgstr "保持干净的方法"
+
+msgid "Turning the object"
+msgstr "转动对象"
+
+msgid "Blocking supports there"
+msgstr "在该处屏蔽支撑"
+
+#, c-format
+msgid "%d overhangs are too small to need support and are not counted."
+msgstr "%d 处悬垂太小，无需支撑，未计入。"
+
+#, c-format
+msgid "%d s"
+msgstr "%d 秒"
+
+#, c-format
+msgid "%d min"
+msgstr "%d 分钟"
+
+#, c-format
+msgid "%d h %02d m"
+msgstr "%d 小时 %02d 分"
+
+msgid "Bridge speed"
+msgstr "桥接速度"
+
+msgid "Jerk"
+msgstr "抖动"
+
+msgid "No settings changed"
+msgstr "未更改任何设置"
+
+#, c-format
+msgid "Tried and put back: %s"
+msgstr "已尝试并恢复原值：%s"
+
+msgid "Each colour is a place marked on the model. Click an option to turn the view to its place."
+msgstr "每种颜色对应模型上标出的一处位置。点击选项可将视图转到该位置。"
+
+msgid "Show where this setting is"
+msgstr "显示此设置的位置"
+
+msgid "Show where this is"
+msgstr "显示其位置"
+
+msgid "This is not in the window of this version."
+msgstr "此版本的窗口中没有这一项。"
+
+msgid "That is not in the window as it is now."
+msgstr "当前窗口中没有这一项。"
+
+msgid "Its page is open, but the setting is not shown there now."
+msgstr "已打开其所在页面，但该设置当前未显示。"
+
+#, c-format
+msgid "Shown: %s"
+msgstr "已显示：%s"
+
+msgid "Showed where it is"
+msgstr "已指出位置"
+
+#, c-format
+msgid "Settings of %s"
+msgstr "%s 的设置"
+
+msgid "Process settings"
+msgstr "工艺设置"
+
+msgid "Toolbar of the 3D view"
+msgstr "3D 视图的工具栏"
+
+msgid "Where it is"
+msgstr "位置"
+
+msgid "Step by step"
+msgstr "分步说明"
+
+msgid "Shown in the window."
+msgstr "已在窗口中标出。"

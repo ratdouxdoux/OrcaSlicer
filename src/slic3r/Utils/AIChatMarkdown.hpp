@@ -18,4 +18,7 @@ struct ChatMarkdownStyle
 // formatting. Raw HTML is displayed as text; images never fetch remote content.
 std::string chat_markdown_html(std::string_view text, const ChatMarkdownStyle& style = {});
 bool        chat_markdown_web_link(std::string_view url);
+// A link to something in the application's own window, which the chat shows there instead of
+// opening: setting:<key>, tool:<name>, view:<name> or place:<name>.
+bool        chat_markdown_app_link(std::string_view url);
 } // namespace Slic3r::AIPrintAssistant

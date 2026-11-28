@@ -1,0 +1,105 @@
+[
+   {
+      "answers" : [
+         0
+      ],
+      "calls" : [
+         {
+            "arguments" : {
+               "object_id" : "$object"
+            },
+            "name" : "get_model_features"
+         },
+         {
+            "arguments" : {
+               "object_id" : "$object"
+            },
+            "name" : "get_print_context"
+         },
+         {
+            "arguments" : {},
+            "name" : "slice_plate"
+         },
+         {
+            "arguments" : {
+               "category" : "setting",
+               "query" : "expert case overhang support settings"
+            },
+            "name" : "search_knowledge"
+         },
+         {
+            "arguments" : {
+               "object_id" : "$object",
+               "options" : [
+                  {
+                     "cost" : "Supports add print time and material and leave a rough mark on both undersides, which you would have to sand or trim.",
+                     "feature_ids" : [
+                        "overhang-1",
+                        "overhang-2"
+                     ],
+                     "gain" : "Both arms get supported in the orientation you already have, so nothing moves and the fit on the lamp stays as designed.",
+                     "label" : "Supports on, both marked"
+                  },
+                  {
+                     "cost" : "The object is turned, so its base contact, layer direction and strength change; supports still mark the other arm.",
+                     "feature_ids" : [
+                        "overhang-1"
+                     ],
+                     "gain" : "The underside of the arm that sticks out to the right (22-25 mm) gets turned to face up, so it prints smooth with no support there.",
+                     "label" : "Keep lower arm underside clean"
+                  },
+                  {
+                     "cost" : "The object is turned, so its base contact, layer direction and strength change; supports still mark the other arm.",
+                     "feature_ids" : [
+                        "overhang-2"
+                     ],
+                     "gain" : "The underside of the arm that sticks out to the back (37-40 mm) gets turned to face up, so it prints smooth with no support there.",
+                     "label" : "Keep upper arm underside clean"
+                  }
+               ],
+               "question" : "Both undersides of this arm hang over air and need support. Which of them should stay free of support marks?"
+            },
+            "name" : "ask_user"
+         },
+         {
+            "arguments" : {
+               "changes" : [
+                  {
+                     "basis" : "feature",
+                     "impact" : "medium",
+                     "key" : "enable_support",
+                     "reference" : "overhang-1",
+                     "value" : true,
+                     "why" : "Both arms of the lamp arm are flat undersides hanging over air, so the slicer warned about a floating cantilever; supports hold them up."
+                  },
+                  {
+                     "basis" : "feature",
+                     "impact" : "small",
+                     "key" : "max_bridge_length",
+                     "reference" : "overhang-2",
+                     "value" : 10,
+                     "why" : "Cap the bridged span at 10 mm so anything longer is supported by the tree instead of being printed over air."
+                  }
+               ],
+               "context_id" : "$settings",
+               "explanation" : "Turn on supports for the two arms that hang over air, leaving the profile's tree support type and angle alone, and bridge only what is short.",
+               "object_id" : "$object",
+               "outcome" : "propose_changes",
+               "schema_version" : 2
+            },
+            "name" : "propose_settings"
+         },
+         {
+            "arguments" : {},
+            "name" : "slice_plate"
+         },
+         {
+            "arguments" : {
+               "limit" : 4,
+               "query" : "bed temperature too high than filament PLA warning 1000C001"
+            },
+            "name" : "search_knowledge"
+         }
+      ]
+   }
+]

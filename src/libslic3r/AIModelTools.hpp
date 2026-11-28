@@ -3,7 +3,9 @@
 #include "Model.hpp"
 #include "MixedFilament.hpp"
 #include <array>
+#include <map>
 #include <optional>
+#include <set>
 #include <nlohmann/json.hpp>
 
 namespace Slic3r::AIPrintAssistant {
@@ -26,11 +28,18 @@ struct ModelOperation
 nlohmann::json   model_tool_catalog();
 nlohmann::json   model_operation_schema();
 ModelOperation   parse_model_operation(const nlohmann::json& arguments);
+// What a context id is made of, by name: each object's and volume's settings, stamps,
+// mesh and transform, and the application's state. A recorded run compares two of
+// these to say which piece changed when an id did.
+using ContextParts = std::map<std::string, std::string>;
+// before and after of every piece that differs, missing on one side included.
+nlohmann::json   changed_context_parts(const ContextParts& before, const ContextParts& after);
 ModelToolContext capture_model_tool_context(const Model&                    model,
                                             const std::vector<std::string>& selected_object_ids,
                                             const std::vector<std::string>& colors,
                                             const MixedFilamentManager&     mixes,
-                                            const std::string&              project_state = {});
+                                            const std::string&              project_state = {},
+                                            ContextParts*                   parts         = nullptr);
 
 struct PreparedModelEdit
 {
@@ -68,6 +77,31 @@ private:
     std::string       m_state_id;
     size_t            m_steps   = 0;
     bool              m_pending = true;
+};
+
+// The model context ids the assistant has read, usable for as long as nobody but
+// the assistant changes the project. Every edit gives the context a new id, and
+// an edit of the assistant's own tells it nothing a fresh read would: refusing the
+// id it holds costs a failed call and a read after each of its edits.
+class HeldContexts
+{
+public:
+    // The project as it stands, before the assistant reads or edits it. Every id
+    // is forgotten when it is not as the assistant last read or left it.
+    void sync(const std::string& state_id);
+    // An id handed to the assistant by a read of the project as it stands.
+    void issue(const std::string& context_id, const std::string& state_id);
+    // The project as an edit of the assistant's own left it.
+    void edited(const std::string& state_id) { m_state_id = state_id; }
+    bool holds(const std::string& context_id) const { return m_ids.count(context_id) > 0; }
+    void clear();
+    // For a recorded run: the ids held and the project they are held for.
+    const std::set<std::string>& ids() const { return m_ids; }
+    const std::string&           state() const { return m_state_id; }
+
+private:
+    std::set<std::string> m_ids;
+    std::string           m_state_id;
 };
 
 // Work on copies. The caller rechecks context, snapshots, then commits on the UI

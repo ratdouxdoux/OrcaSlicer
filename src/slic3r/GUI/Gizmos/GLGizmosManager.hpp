@@ -297,6 +297,9 @@ public:
     void update_after_undo_redo(const UndoRedo::Snapshot& snapshot);
 
     int get_selectable_icons_cnt() const { return get_selectable_idxs().size(); }
+    // The place of a gizmo's icon in the canvas, in pixels from the canvas's top left, as
+    // get_gizmo_from_mouse finds it: {left, top, right, bottom}. False when the icon is not shown.
+    bool get_icon_rect(EType type, std::array<float, 4>& rect) const;
 
     // To end highlight set gizmo = undefined
     void set_highlight(EType gizmo, bool highlight_shown) { m_highlight = std::pair<EType, bool>(gizmo, highlight_shown); }

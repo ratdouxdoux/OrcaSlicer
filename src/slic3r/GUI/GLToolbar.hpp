@@ -1,6 +1,7 @@
 #ifndef slic3r_GLToolbar_hpp_
 #define slic3r_GLToolbar_hpp_
 
+#include <array>
 #include <functional>
 #include <string>
 #include <vector>
@@ -444,6 +445,9 @@ public:
     bool on_mouse(wxMouseEvent& evt, GLCanvas3D& parent);
     // get item pointer for highlighter timer
     GLToolbarItem* get_item(const std::string& item_name);
+    // The place of a shown item of a horizontal toolbar in the canvas, in pixels from the canvas's
+    // top left, as contains_mouse finds it: {left, top, right, bottom}. False when it is not shown.
+    bool get_item_rect(const std::string& item_name, const GLCanvas3D& parent, std::array<float, 4>& rect) const;
 
     //BBS: GUI refactor: GLToolbar
     int generate_button_text_textures(wxFont& font);

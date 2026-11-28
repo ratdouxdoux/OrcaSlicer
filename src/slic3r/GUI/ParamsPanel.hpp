@@ -172,6 +172,8 @@ class ParamsPanel : public wxPanel
         wxSizer* get_page_header_sizer() { return m_page_header_sizer; }
         void show_page_header(bool show);
         wxPanel*    get_current_tab() { return m_current_tab; }
+        // The switch between the process preset and the objects' own settings, for pointing at it.
+        SwitchButton* region_switch() { return m_mode_region; }
 
 };
 

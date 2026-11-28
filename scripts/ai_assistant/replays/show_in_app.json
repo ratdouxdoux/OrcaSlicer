@@ -1,0 +1,29 @@
+[
+  {
+    "calls": [
+      { "name": "show_in_app",
+        "arguments": { "title": "Where supports are set, and how to block them by hand",
+          "steps": [
+            { "kind": "setting", "id": "enable_support", "text": "Supports are switched on here, for every object that uses this process preset." },
+            { "kind": "place", "id": "objects_switch", "text": "This switch shows each object's own settings instead of the preset's." },
+            { "kind": "setting", "id": "enable_support", "object_id": "$object", "text": "The same switch for this object only." },
+            { "kind": "tool", "id": "paint_supports", "text": "With this tool you paint where supports are blocked or forced." },
+            { "kind": "setting", "id": "nozzle_temperature", "text": "The printing temperature belongs to the filament, in its own settings window." },
+            { "kind": "place", "id": "slice_button", "text": "Slice the plate to see the result." },
+            { "kind": "view", "id": "preview", "text": "The sliced print is shown here, layer by layer." },
+            { "kind": "setting", "id": "no_such_setting", "text": "A setting that does not exist gets no button." }
+          ] } },
+      { "name": "show_in_app",
+        "arguments": { "title": "Around the plate",
+          "steps": [
+            { "kind": "place", "id": "printer_preset", "text": "The printer is chosen here." },
+            { "kind": "place", "id": "filament_preset", "text": "And its filaments here." },
+            { "kind": "place", "id": "process_preset", "text": "The process preset holds the print settings." },
+            { "kind": "place", "id": "object_list", "text": "Every object, part and modifier is listed here." },
+            { "kind": "tool", "id": "arrange", "text": "Arrange puts the objects in order on the plate." },
+            { "kind": "place", "id": "assistant_scope", "text": "This decides what the assistant may change." },
+            { "kind": "view", "id": "prepare", "text": "Back to the plate." }
+          ] } }
+    ]
+  }
+]

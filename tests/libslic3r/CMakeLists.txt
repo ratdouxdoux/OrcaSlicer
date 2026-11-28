@@ -79,7 +79,9 @@ add_executable(ai_print_assistant_tests
     test_ai_slice_tools.cpp
     test_ai_knowledge.cpp
     test_ai_chat_markdown.cpp
+    test_ai_pointer_path.cpp
     ../../src/slic3r/Utils/AIChatMarkdown.cpp
+    ../../src/slic3r/Utils/AIPointerPath.cpp
     ../../src/slic3r/Utils/AIOpenSCAD.cpp
     ../../src/slic3r/Utils/AIPrintAssistantChat.cpp
     ../../src/slic3r/Utils/AIPrintAssistantProvider.cpp)

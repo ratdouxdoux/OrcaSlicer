@@ -125,7 +125,7 @@ The assistant's knowledge of the project includes its objects, settings, colors 
 
 Some complex projects still need manual settings edits, especially those using variable layer heights, detailed settings modifiers or several copies of an object. The assistant can inspect information and explain the limitation, but not every normal slicer operation is fully automated. Opening an interactive editor still leaves work for the user.
 
-The assistant currently supports filament printing. It does not automatically run comparison slices, submit print jobs, watch a printer camera or verify that a physical print succeeded. Recommendations remain something to review in the slicer and evaluate in the real print.
+The assistant currently supports filament printing. It measures its own changes by comparing the slice before with the slice after, but it does not slice alternatives side by side, submit print jobs, watch a printer camera or verify that a physical print succeeded. Recommendations remain something to review in the slicer and evaluate in the real print.
 
 ## What it could become
 
