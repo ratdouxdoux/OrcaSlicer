@@ -31,6 +31,8 @@ class SkyLaneTower
 public:
     // SkyLane is the tower of this print (prime tower on + "SkyLane").
     static bool enabled(const PrintConfig& config);
+    // The integration inserts unretraction here, after the incoming nozzle's approach.
+    static constexpr const char* load_marker() { return "; SKYLANE LOAD\n"; }
 
     // Sizes the tower from the tool changes WipeTower2 planned (WipeTower2::generate()). Touches
     // no TCR. false = no plan could be made; the caller must reject the slice.

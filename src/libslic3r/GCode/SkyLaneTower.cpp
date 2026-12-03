@@ -428,7 +428,14 @@ struct SkyLaneTower::Runtime
     std::vector<double>             H;           // lane tops as already WRITTEN (safe travel heights)
     std::vector<int>                lane_pass;   // per lane: alternate X / Y lines on every pass
     std::vector<char>               on_grid;     // per lane: its top is the merged cell's open grid
-    std::vector<char>               lane_x;      // per lane: the next pass runs along X (always the other way than the last one)
+    std::vector<char>               lane_x;      // fallback direction for the next lane pass over sparse support
+    struct DenseBand
+    {
+        double x0, x1, y0, y1, gap;
+    };
+    // Actual row footprints, including flow correction. A partially purged lane
+    // is not a solid foundation, and a sparse purge is not dense support.
+    std::map<double, std::vector<DenseBand>> dense_support;
     // "Profile speeds": the tower takes its limits from the profile (filament max
     // volumetric speed, max wipe tower speed, initial layer speed) and ramps every purge up.
     std::map<float, Polylines> outlines;
@@ -436,6 +443,8 @@ struct SkyLaneTower::Runtime
     bool                       profile_speeds = false;
     std::vector<double>        fil_flow;                              // per tool, mm3/s (0 = unset)
     double                     first_speed = 30., purge_speed = 250.; // mm/s
+    std::vector<double>        travel_speed, first_travel_speed;
+    double                     travel_speed_z = 0., first_layer_z = 0.;
     double                     ramp        = 0.;                      // "Purge ramp", mm3 (0 = none; only with profile_speeds)
     int                        ramp_logged = 0;
     bool                       brim_done   = false;
@@ -555,9 +564,15 @@ bool SkyLaneTower::plan(const PrintConfig&                                      
         rt->fil_area.push_back(M_PI * d * d / 4.);
     rt->profile_speeds = cfg.skylane_profile_speeds.value;
     rt->ramp           = rt->profile_speeds ? std::max(0., cfg.skylane_ramp_volume.value) : 0.;
+    rt->travel_speed_z = cfg.travel_speed_z.value;
+    rt->first_layer_z  = cfg.initial_layer_print_height.value;
     // Resolve this fork's filament mappings rather than indexing physical tools.
     // Ramming disabled means the outgoing tool arrives dry.
     for (size_t tool = 0; tool < rt->fil_area.size(); ++tool) {
+        const double travel       = get_value_at(cfg, cfg.travel_speed, ConfigFlowDomain::Process, unsigned(tool));
+        const auto   first_travel = get_value_at(cfg, cfg.initial_layer_travel_speed, ConfigFlowDomain::Process, unsigned(tool));
+        rt->travel_speed.push_back(travel);
+        rt->first_travel_speed.push_back(first_travel.percent ? travel * first_travel.value / 100. : first_travel.value);
         rt->fil_flow.push_back(get_value_at(cfg, cfg.filament_max_volumetric_speed, ConfigFlowDomain::Filament, unsigned(tool)));
         rt->ram_vol.push_back(get_value_at(cfg, cfg.filament_multitool_ramming, ConfigFlowDomain::Filament, unsigned(tool)) ?
                                   get_value_at(cfg, cfg.filament_multitool_ramming_volume, ConfigFlowDomain::Filament, unsigned(tool)) :
@@ -962,6 +977,7 @@ void SkyLaneTower::begin_emission() const
     rt.lane_pass.assign(size_t(rt.p.lanes), 0);
     rt.on_grid.assign(size_t(rt.p.lanes), 0);
     rt.lane_x.assign(size_t(rt.p.lanes), 1);
+    rt.dense_support.clear();
     rt.brim_done     = false;
     rt.base_done     = false;
     rt.rib_top       = 0.;
@@ -1014,9 +1030,13 @@ WipeTower::ToolChangeResult SkyLaneTower::place(const WipeTower::ToolChangeResul
     // purge_flow_cap). Off: the fixed figures below, as before.
     const bool prof        = rt.profile_speeds;
     double     max_flow    = 15.;
+    double     travel_feed = 12000., z_feed = 600.;
     auto       select_tool = [&](size_t selected) {
         tool     = selected;
         max_flow = prof && tool < rt.fil_flow.size() && rt.fil_flow[tool] > 0. ? rt.fil_flow[tool] : 15.;
+        // Travel follows the printer/process profile even when purge profile speeds are disabled.
+        travel_feed = 60. * (src.print_z <= rt.first_layer_z + 1e-4 ? rt.first_travel_speed.at(tool) : rt.travel_speed.at(tool));
+        z_feed      = rt.travel_speed_z > 0. ? rt.travel_speed_z * 60. : travel_feed;
     };
     select_tool(tool);
     const double first_speed = prof ? rt.first_speed : 30.;
@@ -1058,6 +1078,11 @@ WipeTower::ToolChangeResult SkyLaneTower::place(const WipeTower::ToolChangeResul
     if (rt.lanes->over_z() > over_before && rt.over_z_logged++ < 20)
         SKY_LOG("OVER_Z emission " << idx << " z=" << d.z << " T" << d.old_tool << "->T" << d.new_tool
                                    << " (a min pass above the nozzle: lanes already at its Z)");
+
+    double oldest_support = *std::min_element(rt.H.begin(), rt.H.end());
+    for (const auto& pass : passes)
+        oldest_support = std::min(oldest_support, pass.z_base);
+    rt.dense_support.erase(rt.dense_support.begin(), rt.dense_support.lower_bound(oldest_support - p.hmax - 1e-4));
 
     // Outgoing fills and all purge bands belong inside the tool-change block;
     // only incoming levelling fills may follow it.
@@ -1152,7 +1177,7 @@ WipeTower::ToolChangeResult SkyLaneTower::place(const WipeTower::ToolChangeResul
         o << ";WIDTH:" << std::setprecision(3) << lw << "\n;HEIGHT:" << std::setprecision(4) << h << "\n";
         if (rt.cone) { // the two arcs beyond the fence line, one after the other
             for (int sgn : {-1, 1}) {
-                o << std::setprecision(3) << "G1 Z" << hi + 0.2 + z_off << " F600\n";
+                o << std::setprecision(3) << "G1 Z" << hi + 0.2 + z_off << " F" << z_feed << "\n";
                 for (int k = 0; k < n; ++k) {
                     const double       top = rt.rib_top + h * (k + 1);
                     std::vector<Vec2d> pts = cone_far(top, sgn);
@@ -1160,14 +1185,14 @@ WipeTower::ToolChangeResult SkyLaneTower::place(const WipeTower::ToolChangeResul
                         continue;
                     if (k % 2)
                         std::reverse(pts.begin(), pts.end());
-                    o << std::setprecision(3) << "G1 X" << pts.front().x() << " Y" << pts.front().y() << " F12000\n";
-                    o << "G1 Z" << top + z_off << " F600\n";
+                    o << std::setprecision(3) << "G1 X" << pts.front().x() << " Y" << pts.front().y() << " F" << travel_feed << "\n";
+                    o << "G1 Z" << top + z_off << " F" << z_feed << "\n";
                     emit_path(o, pts, false, e_mm, feed, cur_xy);
                 }
             }
         } else
             for (int i = 0; i < 4; ++i) {
-                o << std::setprecision(3) << "G1 Z" << hi + 0.2 + z_off << " F600\n";
+                o << std::setprecision(3) << "G1 Z" << hi + 0.2 + z_off << " F" << z_feed << "\n";
                 for (int k = 0; k < n; ++k) {
                     const double       top = rt.rib_top + h * (k + 1);
                     const RibArm       a   = rib_arm(fx0, fy0, fx1, fy1, i, rt.rib_hw, rib_far_ext(top));
@@ -1175,8 +1200,8 @@ WipeTower::ToolChangeResult SkyLaneTower::place(const WipeTower::ToolChangeResul
                     remember_rib(top, pts, false);
                     if (k % 2)
                         std::reverse(pts.begin(), pts.end());
-                    o << std::setprecision(3) << "G1 X" << pts.front().x() << " Y" << pts.front().y() << " F12000\n";
-                    o << "G1 Z" << top + z_off << " F600\n";
+                    o << std::setprecision(3) << "G1 X" << pts.front().x() << " Y" << pts.front().y() << " F" << travel_feed << "\n";
+                    o << "G1 Z" << top + z_off << " F" << z_feed << "\n";
                     emit_path(o, pts, false, e_mm, feed, cur_xy);
                 }
             }
@@ -1234,10 +1259,91 @@ WipeTower::ToolChangeResult SkyLaneTower::place(const WipeTower::ToolChangeResul
             throw std::runtime_error("SkyLane cannot fit a purge row clear of the printed rib; export stopped");
         return std::pair<double, double>{left, right};
     };
+    struct RowBox
+    {
+        double left, right, low, high;
+        bool   long_purge = false;
+    };
+    auto raw_rows = [&](const SkyLane::Pass& ps) {
+        const auto [low, high]   = row_range(ps);
+        const auto [left, right] = row_ends(ps, low, high);
+        return RowBox{left, right, low, high};
+    };
+    auto supported_along_x = [&](const SkyLane::Pass& candidate, const RowBox& rows) {
+        if (rows.right - rows.left < rows.high - rows.low)
+            return false;
+        const double step       = lw / std::clamp(candidate.density, 0.1, 1.);
+        const int    count      = 1 + std::max(rows.high - rows.low < 1e-6 ? 0 : 1, int(std::ceil((rows.high - rows.low) / step - 1e-6)));
+        const double bead_width = p.width * (candidate.y1 - candidate.y0) * candidate.density / (count * (rows.right - rows.left));
+        // Even in the worst row alignment, at least half the new bead must
+        // overlap the foundation. The cap excludes sparse underlays.
+        const double                           allowed_gap = std::min(lw, bead_width) / 2.;
+        std::vector<std::pair<double, double>> covered;
+        for (auto it = rt.dense_support.lower_bound(candidate.z_base - 1e-4);
+             it != rt.dense_support.end() && it->first <= candidate.z_base + 1e-4; ++it)
+            for (const auto& support : it->second)
+                if (support.gap <= allowed_gap + 1e-6 && support.x0 <= rows.left + 1e-6 && support.x1 >= rows.right - 1e-6)
+                    covered.emplace_back(support.y0, support.y1);
+        std::sort(covered.begin(), covered.end());
+        double reached = rows.low;
+        for (const auto& interval : covered) {
+            if (interval.first > reached + allowed_gap + 1e-6)
+                break;
+            reached = std::max(reached, interval.second);
+            if (reached >= rows.high - allowed_gap - 1e-6)
+                return true;
+        }
+        return false;
+    };
+    auto supported_rows = [&](const SkyLane::Pass& candidate) {
+        RowBox rows     = raw_rows(candidate);
+        rows.long_purge = supported_along_x(candidate, rows);
+        if (rows.long_purge)
+            return rows;
+        // Shared cells reserve one bead for the perimeter; independent lanes
+        // normally extend into that margin. At a transition, fit their purge
+        // rows to the actual dense footprint instead of rotating the whole band.
+        RowBox fit = rows;
+        double low = std::numeric_limits<double>::infinity(), high = -low;
+        for (auto it = rt.dense_support.lower_bound(candidate.z_base - 1e-4);
+             it != rt.dense_support.end() && it->first <= candidate.z_base + 1e-4; ++it)
+            for (const auto& support : it->second) {
+                if (support.y1 < rows.low || support.y0 > rows.high || support.x1 < rows.left || support.x0 > rows.right)
+                    continue;
+                fit.left  = std::max(fit.left, support.x0);
+                fit.right = std::min(fit.right, support.x1);
+                low       = std::min(low, support.y0);
+                high      = std::max(high, support.y1);
+            }
+        fit.low  = std::max(fit.low, low);
+        fit.high = std::min(fit.high, high);
+        // Only recover perimeter margins, never concentrate an entire purge
+        // on a small island or across an unfilled lane. Preserve the requested
+        // volume through purge_scale, without overfilling the smaller footprint.
+        const double area = p.width * (candidate.y1 - candidate.y0) * candidate.density;
+        if (fit.right - fit.left < lw || fit.high < fit.low || fit.left - rows.left > lw || rows.right - fit.right > lw ||
+            fit.low - rows.low > lw || rows.high - fit.high > lw || area > (fit.right - fit.left) * (fit.high - fit.low + lw) + 1e-6)
+            return rows;
+        fit.long_purge = supported_along_x(candidate, fit);
+        return fit.long_purge ? fit : rows;
+    };
+    auto pass_rows = [&](const SkyLane::Pass& ps) {
+        if (ps.demand < 0 || ps.merged || ps.block_round)
+            return raw_rows(ps);
+        const RowBox rows = supported_rows(ps);
+        // Both materials of a lane pass need the same direction. Inspect their
+        // common supporting plane before moving or loading either nozzle.
+        if (rows.long_purge && std::all_of(passes.begin(), passes.end(), [&](const SkyLane::Pass& candidate) {
+                return candidate.lane != ps.lane || candidate.merged || candidate.demand < 0 ||
+                       std::abs(candidate.z_base - ps.z_base) > 1e-6 || std::abs(candidate.h - ps.h) > 1e-6 ||
+                       supported_rows(candidate).long_purge;
+            }))
+            return rows;
+        return raw_rows(ps);
+    };
     auto pass_start = [&](const SkyLane::Pass& ps, int pc) {
-        const auto [y0, y1] = row_range(ps);
-        const auto [xa, xb] = row_ends(ps, y0, y1);
-        return Vec2f(float((ps.merged ? pc : pc / 2) % 2 ? xb : xa), float(y0));
+        const auto rows = pass_rows(ps);
+        return Vec2f(float((ps.merged ? pc : pc / 2) % 2 ? rows.right : rows.left), float(rows.low));
     };
     const SkyLane::Pass* previous_pass = nullptr;
 
@@ -1258,10 +1364,11 @@ WipeTower::ToolChangeResult SkyLaneTower::place(const WipeTower::ToolChangeResul
             rt.H[size_t(ps.lane)] = std::max(rt.H[size_t(ps.lane)], top);
             return;
         }
-        const auto [y0, y1] = row_range(ps);
-        const auto [xa, xb] = row_ends(ps, y0, y1);
-        const int pc = rt.lane_pass[size_t(ps.lane)]++;
-        Vec2f     st(float((ps.merged ? pc : pc / 2) % 2 ? xb : xa), float(y0));
+        const auto   rows = pass_rows(ps);
+        const double y0 = rows.low, y1 = rows.high, xa = rows.left, xb = rows.right;
+        const bool   long_purge = rows.long_purge;
+        const int    pc         = rt.lane_pass[size_t(ps.lane)]++;
+        Vec2f        st(float((ps.merged ? pc : pc / 2) % 2 ? xb : xa), float(y0));
         if (!first && (ps.merged || ps.block_round)) {
             st.x() = float(cur_xy.x() > (xmin + xmax) / 2 ? xb : xa);
             st.y() = float(std::abs(cur_xy.y() - y1) < std::abs(cur_xy.y() - y0) ? y1 : y0);
@@ -1278,10 +1385,10 @@ WipeTower::ToolChangeResult SkyLaneTower::place(const WipeTower::ToolChangeResul
             if (adjacent)
                 o << "; SKYLANE adjacent band travel\n";
             else if (cur_z < hi + 0.2 + z_off)
-                o << std::setprecision(3) << "G1 Z" << hi + 0.2 + z_off << " F600\n";
-            o << std::setprecision(3) << "G1 X" << st.x() << " Y" << st.y() << " F12000\n";
+                o << std::setprecision(3) << "G1 Z" << hi + 0.2 + z_off << " F" << z_feed << "\n";
+            o << std::setprecision(3) << "G1 X" << st.x() << " Y" << st.y() << " F" << travel_feed << "\n";
         }
-        o << std::setprecision(3) << "G1 Z" << top + z_off << " F600\n";
+        o << std::setprecision(3) << "G1 Z" << top + z_off << " F" << z_feed << "\n";
         o << ";HEIGHT:" << std::setprecision(4) << ps.h << "\n";
         o << ";WIDTH:" << std::setprecision(3) << lw << "\n";
         // first-layer base goes slow so it grips the bed
@@ -1361,7 +1468,7 @@ WipeTower::ToolChangeResult SkyLaneTower::place(const WipeTower::ToolChangeResul
             if ((piece.back() - cur_xy.cast<double>()).squaredNorm() < (piece.front() - cur_xy.cast<double>()).squaredNorm())
                 std::reverse(piece.begin(), piece.end());
             o << "; SKYLANE WALL\n";
-            o << std::setprecision(3) << "G1 X" << piece.front().x() << " Y" << piece.front().y() << " F12000\n";
+            o << std::setprecision(3) << "G1 X" << piece.front().x() << " Y" << piece.front().y() << " F" << travel_feed << "\n";
             emit_path(o, piece, false, e_per_mm, wfeed, cur_xy);
             remember_rib(top, piece, false);
             o << "; SKYLANE WALL_END\n";
@@ -1384,7 +1491,7 @@ WipeTower::ToolChangeResult SkyLaneTower::place(const WipeTower::ToolChangeResul
                     ++i;
             }
             if (emitted) {
-                o << std::setprecision(3) << "G1 X" << row_start.x() << " Y" << row_start.y() << " F12000\n";
+                o << std::setprecision(3) << "G1 X" << row_start.x() << " Y" << row_start.y() << " F" << travel_feed << "\n";
                 cur_xy = row_start;
             }
         };
@@ -1420,7 +1527,7 @@ WipeTower::ToolChangeResult SkyLaneTower::place(const WipeTower::ToolChangeResul
                         if (std::abs(piece.front().y() - boundary) < 1e-6 && std::abs(piece.back().y() - boundary) >= 1e-6)
                             std::reverse(piece.begin(), piece.end());
                     }
-                    o << std::setprecision(3) << "G1 X" << piece.front().x() << " Y" << piece.front().y() << " F12000\n";
+                    o << std::setprecision(3) << "G1 X" << piece.front().x() << " Y" << piece.front().y() << " F" << travel_feed << "\n";
                     emit_path(o, piece, false, e_per_mm, wfeed, cur_xy);
                     remember_rib(top, piece, false);
                 }
@@ -1438,7 +1545,7 @@ WipeTower::ToolChangeResult SkyLaneTower::place(const WipeTower::ToolChangeResul
                     rt.band_wall_roots = raise_far(o, top, cur_z, cur_xy);
                     o << ";HEIGHT:" << std::setprecision(4) << ps.h << "\n";
                 }
-                o << std::setprecision(3) << "G1 Z" << top + z_off << " F600\n";
+                o << std::setprecision(3) << "G1 Z" << top + z_off << " F" << z_feed << "\n";
                 if (rt.cone) {
                     wall_path({Vec2d(xmin, cy0), Vec2d(xmax, cy0), Vec2d(xmax, cy1), Vec2d(xmin, cy1)}, true);
                     const double b = rt.cone_b(top);
@@ -1469,11 +1576,11 @@ WipeTower::ToolChangeResult SkyLaneTower::place(const WipeTower::ToolChangeResul
         if (ps.merged) {
             fx = st.x() > (xa + xb) / 2;
             fy = st.y() > (y0 + y1) / 2;
-            o << std::setprecision(3) << "G1 X" << (fx ? xb : xa) << " Y" << (fy ? y1 : y0) << " F12000\n";
+            o << std::setprecision(3) << "G1 X" << (fx ? xb : xa) << " Y" << (fy ? y1 : y0) << " F" << travel_feed << "\n";
         }
         int n = 0;
-        // A purge strip of the merged cell runs along its long side (few, long lines); everything
-        // else keeps alternating X / Y per pass (crossed grid).
+        // Prefer long purge rows over dense support. Otherwise keep crossing the
+        // supporting grid rather than putting parallel rows into its gaps.
         // the first pass of a lane after a merged stretch lands on the cell's open grid,
         // whose carrying lines run along Y: it must cross them (along X). Along Y it fell between
         // them (BIGTEST-adaptive: 9 mm lines of a 0.045 pass over a 1 mm void at every return to lanes).
@@ -1483,14 +1590,10 @@ WipeTower::ToolChangeResult SkyLaneTower::place(const WipeTower::ToolChangeResul
         // supporting layer. Splitting the material must not rotate the second
         // portion onto (rather than across) the supporting grid below it.
         const bool lane_along_x = on_grid || (same_lane_plane ? !rt.lane_x[size_t(ps.lane)] : rt.lane_x[size_t(ps.lane)]);
-        // a lane pass always crosses the one below it (lane_x), not "even passes along X":
+        // Without dense support, a lane pass crosses the one below it (lane_x), not "even passes along X":
         // after the forced X pass on the grid the parity could ask for X again, and over a sparse
         // fill (2 lines in a 3.3 mm lane) the purge lines ran between them, 35 mm over nothing
         // (FSFD_stairs_multipass, z=12.47).
-        const bool along_x = y1 - y0 < lw || ps.block_round ? true :
-                             (ps.merged && !is_fill)        ? (xb - xa) >= (y1 - y0) :
-                             ps.merged                      ? (pc % 2 == 0) :
-                                                              lane_along_x;
         // A purge pass extrudes the volume the packer counted for it (W x band x h x density):
         // the lines lose half a width at each end and one bead to the wall, which left a strip
         // 7-13 % short. Small flow correction, never on the structure (fills).
@@ -1499,6 +1602,17 @@ WipeTower::ToolChangeResult SkyLaneTower::place(const WipeTower::ToolChangeResul
                 return 1.;
             const double want = p.width * (ps.y1 - ps.y0) * ps.h * ps.density;
             return want / (total_len * lw * ps.h);
+        };
+        const bool along_x          = y1 - y0 < lw || ps.block_round || long_purge ? true :
+                                      (ps.merged && !is_fill)                      ? (xb - xa) >= (y1 - y0) :
+                                      ps.merged                                    ? (pc % 2 == 0) :
+                                                                                     lane_along_x;
+        auto       remember_support = [&](double row_spacing, double scale) {
+            const double bead_width = lw * scale, gap = std::max(0., row_spacing - bead_width);
+            // Keep long-row endpoints inside the previous raster's centreline
+            // span; its rounded end caps alone cannot support a full new row.
+            if (gap <= lw / 2. + 1e-6)
+                rt.dense_support[top].push_back({xa, xb, y0 - bead_width / 2., y1 + bead_width / 2., gap});
         };
         bool crossed_fill = false;
         auto lines        = [&](bool along, double spacing) {
@@ -1513,10 +1627,11 @@ WipeTower::ToolChangeResult SkyLaneTower::place(const WipeTower::ToolChangeResul
                                         is_fill ? int(std::floor((y1 - y0) / spacing + 1e-6)) : int(std::ceil((y1 - y0) / spacing - 1e-6)));
                 const double sy = ny > 0 ? (y1 - y0) / ny : 0.;
                 const double ks = purge_scale((ny + 1) * (xb - xa));
+                remember_support(sy, ks);
                 for (int j = 0; j <= ny; ++j, ++n) {
                     const double y = fy ? y1 - j * sy : y0 + j * sy;
                     if (n > 0)
-                        o << std::setprecision(3) << "G1 Y" << y << " F12000\n";
+                        o << std::setprecision(3) << "G1 Y" << y << " F" << travel_feed << "\n";
                     cur_xy = Vec2f(float(at_b ? xb : xa), float(y));
                     if (j == ny)
                         emit_near_wall(cur_xy);
@@ -1532,10 +1647,11 @@ WipeTower::ToolChangeResult SkyLaneTower::place(const WipeTower::ToolChangeResul
                                         is_fill ? int(std::floor((xb - xa) / spacing + 1e-6)) : int(std::ceil((xb - xa) / spacing - 1e-6)));
                 const double sx   = (xb - xa) / nx;
                 const double ks   = purge_scale((nx + 1) * (y1 - y0));
+                remember_support(sx, ks);
                 for (int j = 0; j <= nx; ++j, ++n) {
                     const double x = fx ? xb - j * sx : xa + j * sx;
                     if (n > 0)
-                        o << std::setprecision(3) << "G1 X" << x << " F12000\n";
+                        o << std::setprecision(3) << "G1 X" << x << " F" << travel_feed << "\n";
                     cur_xy = Vec2f(float(x), float(at_1 ? y1 : y0));
                     if (j == 0)
                         emit_near_wall(cur_xy);
@@ -1560,7 +1676,7 @@ WipeTower::ToolChangeResult SkyLaneTower::place(const WipeTower::ToolChangeResul
             for (int j = 1; j <= ties; ++j) {
                 const double y          = y0 + (y1 - y0) * j / (ties + 1);
                 const bool   from_right = j % 2 == 0;
-                o << std::setprecision(3) << "G1 X" << (from_right ? xb : xa) << " Y" << y << " F12000\n";
+                o << std::setprecision(3) << "G1 X" << (from_right ? xb : xa) << " Y" << y << " F" << travel_feed << "\n";
                 purge_line(o, 'X', from_right ? xb : xa, from_right ? xa : xb, e_per_mm);
                 cur_xy = Vec2f(float(from_right ? xa : xb), float(y));
             }
@@ -1570,7 +1686,7 @@ WipeTower::ToolChangeResult SkyLaneTower::place(const WipeTower::ToolChangeResul
             // only, the strips of the merged cell (always along X) fell between the X lines of the
             // fills that level the lanes before a merge (FSFD_stairs_multipass, z=12.85).
             lines(false, 2. * spacing);
-            o << std::setprecision(3) << "G1 X" << xa << " Y" << y0 << " F12000\n";
+            o << std::setprecision(3) << "G1 X" << xa << " Y" << y0 << " F" << travel_feed << "\n";
             fx = fy = false;
             n       = 0;
             lines(true, 2. * spacing);
@@ -1590,7 +1706,7 @@ WipeTower::ToolChangeResult SkyLaneTower::place(const WipeTower::ToolChangeResul
             rt.on_grid[size_t(ps.lane)] = 0;
             // on a crossed fill the next pass runs along X: it crosses the Y lines every two
             // spacings (along Y it would only rest on the X lines at the band edges)
-            rt.lane_x[size_t(ps.lane)] = crossed_fill || !lane_along_x;
+            rt.lane_x[size_t(ps.lane)] = crossed_fill || !(long_purge || lane_along_x);
         } else if (is_fill && !ps.solid) {                                        // the grid covers [ps.y0, ps.y1]: every lane it reaches
             const double d = rt.lanes->depth() / rt.p.lanes, g0 = rt.lanes->y0(); // the lanes live in the (tapered) cell
             for (size_t c = 0; c < rt.on_grid.size(); ++c)
@@ -1617,7 +1733,7 @@ WipeTower::ToolChangeResult SkyLaneTower::place(const WipeTower::ToolChangeResul
               << z0 << "\n";
             const double hi = *std::max_element(rt.H.begin(), rt.H.end());
             const double zs = std::max(hi, z0) + 0.2 + z_off;
-            o << std::setprecision(3) << "G1 Z" << zs << " F600\n";
+            o << std::setprecision(3) << "G1 Z" << zs << " F" << z_feed << "\n";
             for (int l = 0; l < loops; ++l) {
                 // Centre-to-centre from the tower's outer bead (x = xmin / xmax, y = lw/2 /
                 // depth - lw/2): 0.9 lw for the first loop = glued with a 10 % overlap. (it
@@ -1628,10 +1744,10 @@ WipeTower::ToolChangeResult SkyLaneTower::place(const WipeTower::ToolChangeResul
                                                           shape(rib_loop(bx0 - off, by0 - off, bx1 + off, by1 + off,
                                                                          rt.rib ? rt.rib_hw + off : 0., ext0 + off - off * std::sqrt(2.)),
                                                                 true);
-                o << std::setprecision(3) << "G1 X" << loop.front().x() << " Y" << loop.front().y() << " F12000\n";
+                o << std::setprecision(3) << "G1 X" << loop.front().x() << " Y" << loop.front().y() << " F" << travel_feed << "\n";
                 record_outline(z0, loop, true);
                 if (l == 0)
-                    o << "G1 Z" << z0 + z_off << " F600\n";
+                    o << "G1 Z" << z0 + z_off << " F" << z_feed << "\n";
                 emit_path(o, loop, true, e_mm, first_speed * 60., cur_xy);
             }
             if (rt.brim > 0.)
@@ -1641,12 +1757,12 @@ WipeTower::ToolChangeResult SkyLaneTower::place(const WipeTower::ToolChangeResul
             if (const double b = rt.cone_b(z0); b > 0.) {
                 const double a = b / rt.cone_sx;
                 for (int sgn : {-1, 1}) {
-                    o << std::setprecision(3) << "G1 Z" << zs << " F600\n";
+                    o << std::setprecision(3) << "G1 Z" << zs << " F" << z_feed << "\n";
                     bool at_right = false;
                     if (z0 - rt.rib_top >= 0.01) { // (a merged pass on the first layer already laid part of the wall)
                         const std::vector<Vec2d> arc = cone_arc(ccx, ccy, a, b, sgn, cone_d + lw / 2);
-                        o << "G1 X" << arc.front().x() << " Y" << arc.front().y() << " F12000\n";
-                        o << "G1 Z" << z0 + z_off << " F600\n";
+                        o << "G1 X" << arc.front().x() << " Y" << arc.front().y() << " F" << travel_feed << "\n";
+                        o << "G1 Z" << z0 + z_off << " F" << z_feed << "\n";
                         emit_path(o, arc, false, lw * (z0 - rt.rib_top) / rt.area(tool), first_speed * 60., cur_xy);
                         at_right = true;
                     }
@@ -1656,9 +1772,9 @@ WipeTower::ToolChangeResult SkyLaneTower::place(const WipeTower::ToolChangeResul
                         if (half < lw / 2)
                             break;
                         const double y = ccy + sgn * d, xs = at_right ? ccx + half : ccx - half, xe = at_right ? ccx - half : ccx + half;
-                        o << std::setprecision(3) << "G1 X" << xs << " Y" << y << " F12000\n";
+                        o << std::setprecision(3) << "G1 X" << xs << " Y" << y << " F" << travel_feed << "\n";
                         if (!down) {
-                            o << "G1 Z" << z0 + z_off << " F600\n";
+                            o << "G1 Z" << z0 + z_off << " F" << z_feed << "\n";
                             down = true;
                         }
                         o << "G1 X" << xe << " E" << std::setprecision(5) << 2 * half * e_mm << std::setprecision(0) << " F"
@@ -1676,9 +1792,9 @@ WipeTower::ToolChangeResult SkyLaneTower::place(const WipeTower::ToolChangeResul
                         break;
                     const RibArm             a   = rib_arm(bx0, by0, bx1, by1, i, rt.rib_hw, ext0);
                     const std::vector<Vec2d> pts = shape({a.p_in + a.u * (lw / 2), a.t_in, a.t_out, a.p_out + a.u * (lw / 2)}, false);
-                    o << std::setprecision(3) << "G1 Z" << zs << " F600\n";
-                    o << "G1 X" << pts.front().x() << " Y" << pts.front().y() << " F12000\n";
-                    o << "G1 Z" << z0 + z_off << " F600\n";
+                    o << std::setprecision(3) << "G1 Z" << zs << " F" << z_feed << "\n";
+                    o << "G1 X" << pts.front().x() << " Y" << pts.front().y() << " F" << travel_feed << "\n";
+                    o << "G1 Z" << z0 + z_off << " F" << z_feed << "\n";
                     emit_path(o, pts, false, lw * (z0 - rt.rib_top) / rt.area(tool), first_speed * 60., cur_xy);
                     remember_rib(z0, pts, false);
                 }
@@ -1719,6 +1835,10 @@ WipeTower::ToolChangeResult SkyLaneTower::place(const WipeTower::ToolChangeResul
         outgoing.z       = cur_z;
         select_tool(d.new_tool);
         ramp_vol = 0.;
+        // The tool-change macro may leave the incoming nozzle anywhere. Always
+        // emit its own approach, with both XY coordinates, before loading it.
+        first         = false;
+        previous_pass = nullptr;
         for (; k < n_wipe; ++k)
             emit_pass(incoming, passes[k], cur_z, cur_xy, first);
         wipe_txt = incoming.str();
@@ -1755,9 +1875,9 @@ WipeTower::ToolChangeResult SkyLaneTower::place(const WipeTower::ToolChangeResul
                 }
                 if (outgoing.printed && has(l, "[change_filament_gcode]"))
                     o << "; SKYLANE outgoing\n" << outgoing.gcode;            // before the tool leaves
-                if (has(l, WipeTower2::never_skip_tag().c_str())) {           // tool-change position: keep, but in the lane
-                    const Vec2f at = outgoing.printed ? outgoing.end : start; // (the incoming tool starts where the ramming ended)
-                    o << std::setprecision(5) << "G1 X" << at.x() << " Y" << at.y() << WipeTower2::never_skip_tag() << "\n";
+                if (has(l, WipeTower2::never_skip_tag().c_str())) {           // discard the stock return position
+                    // The new nozzle goes directly to its next deposition path,
+                    // not back to the outgoing nozzle's retract point.
                     continue;
                 }
                 if (is_xy_move(l))
@@ -1830,7 +1950,7 @@ WipeTower::ToolChangeResult SkyLaneTower::place(const WipeTower::ToolChangeResul
             };
             const double hi = *std::max_element(rt.H.begin(), rt.H.end());
             o << "; SKYLANE base wall\n;TYPE:Prime tower\n; WIPE_TOWER_START\n;WIDTH:" << std::setprecision(3) << lw << "\n";
-            o << std::setprecision(3) << "G1 Z" << std::max(hi, zl) + 0.2 + z_off << " F600\n";
+            o << std::setprecision(3) << "G1 Z" << std::max(hi, zl) + 0.2 + z_off << " F" << z_feed << "\n";
             Vec2d ring_start(fx0, fy0);
             while (target - rt.wall_top >= p.hmin - 1e-6) {
                 const double             top  = std::min(target, rt.wall_top + step);
@@ -1838,8 +1958,8 @@ WipeTower::ToolChangeResult SkyLaneTower::place(const WipeTower::ToolChangeResul
                 const double             e_mm = lw * h / rt.area(tool);
                 const std::vector<Vec2d> loop = ring(top);
                 ring_start                    = loop.front();
-                o << std::setprecision(3) << "G1 X" << ring_start.x() << " Y" << ring_start.y() << " F12000\n";
-                o << "G1 Z" << top + z_off << " F600\n;HEIGHT:" << std::setprecision(4) << h << "\n";
+                o << std::setprecision(3) << "G1 X" << ring_start.x() << " Y" << ring_start.y() << " F" << travel_feed << "\n";
+                o << "G1 Z" << top + z_off << " F" << z_feed << "\n;HEIGHT:" << std::setprecision(4) << h << "\n";
                 emit_path(o, loop, true, e_mm, 2400., cur_xy);
                 remember_rib(top, loop, true);
                 rt.wall_top = top;
@@ -1850,7 +1970,7 @@ WipeTower::ToolChangeResult SkyLaneTower::place(const WipeTower::ToolChangeResul
             // step off the ring (outwards, over the brim): if this TCR printed on a plane above
             // the object layer, the dispatch then comes back DOWN right here.
             const Vec2d off_pt = rt.rib ? Vec2d(ring_start.x(), ring_start.y() - 2 * lw) : Vec2d(fx0 - 2 * lw, fy0 - 2 * lw);
-            o << std::setprecision(3) << "G1 X" << off_pt.x() << " Y" << off_pt.y() << " F12000\n";
+            o << std::setprecision(3) << "G1 X" << off_pt.x() << " Y" << off_pt.y() << " F" << travel_feed << "\n";
             cur_xy = Vec2f(float(off_pt.x()), float(off_pt.y()));
             o << "; WIPE_TOWER_END\n";
             wall_printed = true;
@@ -1866,7 +1986,7 @@ WipeTower::ToolChangeResult SkyLaneTower::place(const WipeTower::ToolChangeResul
             const Vec2d cone_end(cur_xy.x(), cur_xy.y());
             const Vec2d off_pt = rt.cone ? Vec2d(cone_end + (cone_end - Vec2d(ccx, ccy)).normalized() * (4 * lw)) :
                                            Vec2d((a.t_in + a.t_out) / 2. + a.u * (4 * lw));
-            o << std::setprecision(3) << "G1 X" << off_pt.x() << " Y" << off_pt.y() << " F12000\n";
+            o << std::setprecision(3) << "G1 X" << off_pt.x() << " Y" << off_pt.y() << " F" << travel_feed << "\n";
             cur_xy = Vec2f(float(off_pt.x()), float(off_pt.y()));
             o << "; WIPE_TOWER_END\n";
             wall_printed = true;
@@ -1888,18 +2008,35 @@ WipeTower::ToolChangeResult SkyLaneTower::place(const WipeTower::ToolChangeResul
         const double top   = std::max({double(new_z), hi, butt ? rt.rib_top : 0., rt.wall_top, wall_printed ? cur_z - z_off : 0.});
         const double leave = top + 0.2 + z_off;
         if (std::abs(cur_z - leave) > 1e-4)
-            o << std::setprecision(3) << "G1 Z" << leave << " F600\n";
+            o << std::setprecision(3) << "G1 Z" << leave << " F" << z_feed << "\n";
     }
 
     WipeTower::ToolChangeResult t = src;
     t.gcode                       = o.str();
     t.skylane_z                   = new_z; // print_z / layer_height stay nominal: they are lookup keys
-    // a ramming longer than the first pass ends on a later one, which may be higher (SLUG,
-    // 5 mm3 over a short strip: 238 toolchanges). The incoming tool arrives where the ramming
-    // ended, so it must arrive at THAT pass's Z: at the lead's it came down 0.12 mm into the
-    // plastic just rammed. (The outgoing tool arrives a little high and the ramming sets its own Z.)
-    if (outgoing.printed && !std::isnan(outgoing.z))
-        t.skylane_z = std::max(new_z, float(outgoing.z - z_off));
+    t.skylane_change_z            = outgoing.printed ? float(outgoing.z - z_off) : new_z;
+    if (info.is_tc) {
+        // Locate the actual first deposition, including fill/wall-only visits.
+        // Loading earlier would ooze during the approach. Keep the deposition
+        // feed explicit: unretraction changes the modal feed rate.
+        std::ostringstream loaded;
+        bool               pending = false;
+        double             feed    = travel_feed;
+        for (const std::string& line : split_lines(t.gcode)) {
+            if (has(line, "[change_filament_gcode]"))
+                pending = true;
+            if (starts(line, "G1 "))
+                feed = num_after(line, 'F', feed);
+            if (pending && is_xy_move(line) && num_after(line, 'E', 0.) > 0.) {
+                loaded << load_marker();
+                if (!has(line, " F"))
+                    loaded << "G1 F" << std::fixed << std::setprecision(3) << feed << "\n";
+                pending = false;
+            }
+            loaded << line << "\n";
+        }
+        t.gcode = loaded.str();
+    }
     t.start_pos             = start;
     t.tool_change_start_pos = outgoing.printed ? outgoing.end : start;
     t.nozzle_change_result  = {};

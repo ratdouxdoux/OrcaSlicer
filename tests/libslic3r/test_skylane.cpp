@@ -183,6 +183,101 @@ TEST_CASE("SkyLane incremental lanes preserve volume and nozzle clearance", "[Sk
     CHECK_THROWS_AS(SkyLane::pack(demands, 20., p), std::invalid_argument);
 }
 
+TEST_CASE("SkyLane avoids thin levelling passes when lanes merge", "[SkyLane][Packing]")
+{
+    SkyLane::Params p;
+    p.width                = 20.;
+    p.purge_density        = 1.;
+    p.r_tip                = p.line_w / 2.;
+    p.cone_deg             = 0.;
+    p.solid_base           = true;
+    p.unpurged_base_height = .2;
+    p.catch_up             = 1.;
+
+    SECTION("A 0.0261 mm height mismatch defers the merge")
+    {
+        SkyLane::Lanes             lanes(p, 20.);
+        std::vector<SkyLane::Pass> passes;
+        SkyLane::Demand            demand;
+        demand.z       = .2f;
+        demand.layer_h = .16f;
+        demand.active  = 2;
+        REQUIRE(lanes.place(demand, 0, passes));
+        demand.z      = .36f;
+        demand.volume = 13.22f;
+        REQUIRE(lanes.place(demand, 1, passes));
+        demand.volume = 8.f;
+        REQUIRE(lanes.place(demand, 2, passes));
+        REQUIRE(std::abs(lanes.heights()[0] - lanes.heights()[1]) == Approx(.0261).margin(.00001));
+
+        passes.clear();
+        demand.z              = .52f;
+        demand.active         = 1;
+        demand.volume         = 20.f;
+        demand.ramming_volume = 5.f;
+        demand.new_tool       = 1;
+        REQUIRE(lanes.place(demand, 3, passes));
+        CHECK_FALSE(lanes.merged());
+        double ram = 0., purge = 0.;
+        for (const auto& pass : passes) {
+            CHECK(pass.h >= p.hmin - .0001);
+            CHECK(pass.z_base + pass.h <= demand.z + .0001);
+            if (pass.demand >= 0)
+                (pass.ramming ? ram : purge) += p.width * (pass.y1 - pass.y0) * pass.h * pass.density;
+        }
+        CHECK(ram == Approx(5.));
+        CHECK(purge == Approx(15.));
+
+        // All lanes must still be carried during a deferred merge. A quiet
+        // visit catches them up, allowing the following visit to merge normally.
+        demand.volume = demand.ramming_volume = 0.f;
+        demand.old_tool                       = demand.new_tool;
+        demand.z                              = .68f;
+        REQUIRE(lanes.place(demand, 4, passes));
+        for (const double height : lanes.heights())
+            CHECK(height == Approx(.68).margin(.0001));
+        demand.z = .84f;
+        REQUIRE(lanes.place(demand, 5, passes));
+        CHECK(lanes.merged());
+    }
+
+    SECTION("A large mismatch is split evenly without a thin final remainder")
+    {
+        p.lanes   = 3;
+        p.max_pit = 2.;
+        SkyLane::Lanes             lanes(p, 30.);
+        std::vector<SkyLane::Pass> passes;
+        SkyLane::Demand            demand;
+        demand.z       = .2f;
+        demand.layer_h = .16f;
+        demand.active  = 2; // The third lane stays at the base until the merge.
+        REQUIRE(lanes.place(demand, 0, passes));
+        for (const auto& point :
+             std::vector<std::pair<float, float>>{{.5f, 40.f}, {.5f, 40.f}, {.8f, 60.f}, {.8f, 60.f}, {1.f, 25.22f}, {1.f, 25.22f}}) {
+            demand.z      = point.first;
+            demand.volume = point.second;
+            REQUIRE(lanes.place(demand, 1, passes));
+        }
+        REQUIRE(lanes.heights()[0] == Approx(.8261).margin(.0001));
+        REQUIRE(lanes.heights()[1] == Approx(.8261).margin(.0001));
+        REQUIRE(lanes.heights()[2] == Approx(.2).margin(.0001));
+        passes.clear();
+        demand.z      = 1.f;
+        demand.active = 1;
+        demand.volume = 0.f;
+        REQUIRE(lanes.place(demand, 2, passes));
+        CHECK(lanes.merged());
+        REQUIRE(passes.size() == 3);
+        for (const auto& pass : passes) {
+            CHECK(pass.demand < 0);
+            CHECK(pass.h == Approx(.6261 / 3.).margin(.0001));
+            CHECK(pass.h >= p.hmin);
+            CHECK(pass.h <= p.hmax);
+            CHECK(pass.z_base + pass.h <= demand.z);
+        }
+    }
+}
+
 TEST_CASE("SkyLane finishes an unpurged bed layer on its first visit", "[SkyLane][Geometry]")
 {
     auto  cfg         = configuration();
@@ -429,7 +524,8 @@ TEST_CASE("SkyLane keeps the reported four-colour sequence in contiguous planar 
             for (const auto& original : layer) {
                 const auto        t       = tower.place(original);
                 bool              is_wall = false, in_band = false, merged = false, incoming = false, recorded = false;
-                bool              adjacent_entry = false;
+                bool              adjacent_entry         = false;
+                bool              deposited_after_switch = false;
                 std::string       kind;
                 int               band_tool = -1;
                 double            low = 0., high = 0., cell0 = 0., cell1 = 0., ram_volume = 0., purge_volume = 0.;
@@ -444,8 +540,10 @@ TEST_CASE("SkyLane keeps the reported four-colour sequence in contiguous planar 
                     const std::string raw = line.raw();
                     if (raw == change)
                         incoming = true;
-                    if (raw == "; SKYLANE adjacent band travel")
+                    if (raw == "; SKYLANE adjacent band travel") {
+                        CHECK((!incoming || deposited_after_switch));
                         adjacent_entry = true;
+                    }
                     if (raw == "; SKYLANE BAND_END")
                         in_band = false;
                     if (raw == "; SKYLANE WALL") {
@@ -493,6 +591,8 @@ TEST_CASE("SkyLane keeps the reported four-colour sequence in contiguous planar 
                     }
                     if (!line.extruding(state) || line.dist_XY(state) <= 1e-6)
                         return;
+                    if (incoming)
+                        deposited_after_switch = true;
                     highest_deposition = std::max(highest_deposition, double(state.z()));
                     CHECK(state.z() <= original.print_z + .001);
                     if (!in_band)
@@ -559,7 +659,9 @@ TEST_CASE("SkyLane keeps the reported four-colour sequence in contiguous planar 
             }
         } else {
             CHECK(walls > 510);
-            CHECK(adjacent_moves > 100);
+            // Same-tool neighbours still use level entries. The first band
+            // after a tool change now needs its own approach from clearance.
+            CHECK(adjacent_moves > 0);
         }
         CHECK(purges > 510);
         CHECK(planes.size() > 20);
@@ -873,8 +975,9 @@ TEST_CASE("Dips and purge rows clear previously printed rib corners", "[SkyLane]
     for (const auto& layer : nominal)
         for (const auto& original : layer) {
             const auto result = tower.place(original);
-            for (const auto& entry : {result.start_pos, result.tool_change_start_pos})
-                check_move(Linef(entry.cast<double>(), entry.cast<double>()), result.skylane_z, "tool entry");
+            check_move(Linef(result.start_pos.cast<double>(), result.start_pos.cast<double>()), result.skylane_z, "tool entry");
+            check_move(Linef(result.tool_change_start_pos.cast<double>(), result.tool_change_start_pos.cast<double>()),
+                       result.skylane_change_z, "tool departure");
             bool        fence = false, band = false;
             GCodeReader reader;
             reader.apply_config(config);
@@ -902,4 +1005,292 @@ TEST_CASE("Dips and purge rows clear previously printed rib corners", "[SkyLane]
     REQUIRE(checked > 0);
     INFO(worst_move);
     CHECK(worst >= 0.);
+}
+
+TEST_CASE("SkyLane uses long purge rows over dense support and crosses sparse support", "[SkyLane][GCode][Support]")
+{
+    auto config                             = configuration(4);
+    config.prime_tower_width.value          = 30.;
+    config.prime_volume.value               = 15.;
+    config.initial_layer_print_height.value = .2;
+    config.skylane_ramp_volume.value        = 0.;
+    config.filament_multitool_ramming.values.assign(4, true);
+    config.filament_multitool_ramming_volume.values.assign(4, 5.);
+    bool sparse = false;
+    SECTION("Dense purge foundation") {}
+    SECTION("Widely spaced purge foundation")
+    {
+        sparse                                = true;
+        config.wipe_tower_extra_spacing.value = 300.;
+    }
+    Layers nominal(24);
+    auto   base = visit(.2f, .2f, 0, 0, 32.);
+    base.gcode  = "; CP EMPTY GRID\n";
+    nominal[0].push_back(base);
+    int tool = 0;
+    for (size_t layer = 1; layer < nominal.size(); ++layer)
+        for (int change = 0; change < 6; ++change) {
+            nominal[layer].push_back(visit(float(.2 + .16 * layer), .16f, tool, (tool + 1) % 4, 32.));
+            tool = (tool + 1) % 4;
+        }
+    SkyLaneTower tower;
+    REQUIRE(tower.plan(config, nominal, {}, 5.f));
+    std::string first_export;
+    for (int replay = 0; replay < 2; ++replay) {
+        tower.begin_emission();
+        std::string output;
+        int         long_rows = 0, short_rows = 0;
+        for (const auto& layer : nominal)
+            for (const auto& original : layer) {
+                const auto result = tower.place(original);
+                output += result.gcode;
+                bool        purge = false, lane = false, wall = false;
+                double      volume = 0.;
+                GCodeReader reader;
+                reader.apply_config(config);
+                reader.x() = result.start_pos.x();
+                reader.y() = result.start_pos.y();
+                reader.z() = result.skylane_z;
+                reader.parse_buffer(result.gcode, [&](GCodeReader& state, const GCodeReader::GCodeLine& line) {
+                    const auto raw = line.raw();
+                    if (raw.find("; SKYLANE BAND ") == 0) {
+                        purge = raw.find("kind=fill") == std::string::npos;
+                        lane  = raw.find("merged=0") != std::string::npos;
+                    }
+                    if (raw == "; SKYLANE BAND_END")
+                        purge = false;
+                    if (raw == "; SKYLANE WALL")
+                        wall = true;
+                    if (raw == "; SKYLANE WALL_END")
+                        wall = false;
+                    if (!purge || wall || !line.extruding(state) || line.dist_XY(state) < .001)
+                        return;
+                    volume += line.dist_E(state) * M_PI * 1.75 * 1.75 / 4.;
+                    if (lane && original.print_z > 1.) {
+                        long_rows += std::abs(line.dist_X(state)) > 20. && std::abs(line.dist_Y(state)) < .001;
+                        short_rows += std::abs(line.dist_Y(state)) > .001 && std::abs(line.dist_X(state)) < .001;
+                    }
+                });
+                if (original.is_tool_change)
+                    CHECK(volume == Approx(20.).margin(.03));
+            }
+        INFO("long rows=" << long_rows << ", short rows=" << short_rows);
+        CHECK(long_rows > 100);
+        if (sparse)
+            CHECK(short_rows > 100);
+        else
+            CHECK(short_rows < long_rows / 4);
+        if (replay == 0)
+            first_export = std::move(output);
+        else
+            CHECK(output == first_export);
+    }
+}
+
+TEST_CASE("SkyLane fits long transition rows to the printed foundation", "[SkyLane][GCode][Support]")
+{
+    auto config                             = configuration(4);
+    config.prime_tower_width.value          = 30.;
+    config.prime_volume.value               = 15.;
+    config.initial_layer_print_height.value = .2;
+    config.skylane_ramp_volume.value        = 0.;
+    config.filament_multitool_ramming.values.assign(4, true);
+    config.filament_multitool_ramming_volume.values.assign(4, 5.);
+    config.wipe_tower_wall_type.value = WipeTowerWallType::wtwRectangle;
+    SECTION("Rectangle") {}
+    SECTION("Rounded ribs")
+    {
+        config.wipe_tower_wall_type.value        = WipeTowerWallType::wtwRib;
+        config.wipe_tower_extra_rib_length.value = 8.;
+        config.wipe_tower_rib_width.value        = 8.;
+        config.wipe_tower_fillet_wall.value      = true;
+    }
+    // Busy and quiet stretches reproduce the shared-cell-to-lane transitions
+    // that previously emitted 55 short strokes over a dense, narrower raster.
+    std::ifstream fixture(std::string(TEST_DATA_DIR) + "/skylane/cubeedge_changes.txt");
+    REQUIRE(fixture.good());
+    Layers nominal;
+    int    current_tool = 0;
+    for (std::string line; std::getline(fixture, line);) {
+        std::istringstream input(line);
+        float              z;
+        REQUIRE(bool(input >> z));
+        nominal.emplace_back();
+        for (int next; input >> next;) {
+            nominal.back().push_back(visit(z, .16f, current_tool, next, 32.));
+            current_tool = next;
+        }
+        if (nominal.back().empty()) {
+            auto empty  = visit(z, nominal.size() == 1 ? .2f : .16f, current_tool, current_tool, 32.);
+            empty.gcode = "; CP EMPTY GRID\n";
+            nominal.back().push_back(empty);
+        }
+    }
+    SkyLaneTower tower;
+    REQUIRE(tower.plan(config, nominal, {}, 5.f));
+    struct Bead
+    {
+        double x0, x1, y, width;
+    };
+    std::map<double, std::vector<Bead>> foundation;
+    int                                 fitted_rows = 0;
+    for (const auto& layer : nominal)
+        for (const auto& original : layer) {
+            const auto  result = tower.place(original);
+            bool        band = false, purge = false, lane = false, wall = false;
+            double      height = 0., ram = 0., incoming = 0.;
+            bool        ramming = false;
+            GCodeReader reader;
+            reader.apply_config(config);
+            reader.x() = result.start_pos.x();
+            reader.y() = result.start_pos.y();
+            reader.z() = result.skylane_z;
+            reader.parse_buffer(result.gcode, [&](GCodeReader& state, const GCodeReader::GCodeLine& line) {
+                const auto raw = line.raw();
+                if (raw.find("; SKYLANE BAND ") == 0) {
+                    band    = true;
+                    purge   = raw.find("kind=fill") == std::string::npos;
+                    ramming = raw.find("kind=ram") != std::string::npos;
+                    lane    = raw.find("merged=0") != std::string::npos;
+                }
+                if (raw == "; SKYLANE BAND_END")
+                    band = false;
+                if (raw == "; SKYLANE WALL")
+                    wall = true;
+                if (raw == "; SKYLANE WALL_END")
+                    wall = false;
+                if (raw.find(";HEIGHT:") == 0)
+                    height = std::stod(raw.substr(8));
+                if (!band || wall || !line.extruding(state) || line.dist_XY(state) < .001)
+                    return;
+                const double volume = line.dist_E(state) * M_PI * 1.75 * 1.75 / 4.;
+                if (purge)
+                    (ramming ? ram : incoming) += volume;
+                if (std::abs(line.dist_Y(state)) > .001)
+                    return;
+                const double width = volume / (line.dist_XY(state) * height);
+                const double left = std::min(double(state.x()), double(line.x())), right = std::max(double(state.x()), double(line.x()));
+                if (lane && purge && std::abs(right - left - 31.) < .002) {
+                    ++fitted_rows;
+                    bool supported = false;
+                    for (auto it = foundation.lower_bound(state.z() - height - .0011);
+                         it != foundation.end() && it->first <= state.z() - height + .0011; ++it)
+                        for (const auto& bead : it->second)
+                            supported |= bead.x0 <= left + .002 && bead.x1 >= right - .002 &&
+                                         std::abs(bead.y - state.y()) <= (bead.width + width) / 2. + .002;
+                    INFO("z=" << state.z() << ", y=" << state.y());
+                    CHECK(supported);
+                }
+                foundation[state.z()].push_back({left, right, state.y(), width});
+            });
+            if (original.is_tool_change) {
+                CHECK(ram == Approx(5.).margin(.01));
+                CHECK(incoming == Approx(15.).margin(.01));
+            }
+        }
+    // The old whole-width support check leaves all these rows crosswise.
+    CHECK(fitted_rows > 50);
+}
+
+TEST_CASE("SkyLane idle layers catch up in one full-height pass", "[SkyLane][Packing]")
+{
+    SkyLane::Params params;
+    params.solid_base           = true;
+    params.unpurged_base_height = .25;
+    int active                  = 1;
+    SECTION("Merged cell") {}
+    SECTION("Independent lanes") { active = params.lanes; }
+    SkyLane::Lanes lanes(params, 20.);
+    for (int layer = 0; layer < 450; ++layer) {
+        SkyLane::Demand demand;
+        demand.z       = float(.25 + .2 * layer);
+        demand.layer_h = layer == 0 ? .25f : .2f;
+        demand.active  = active;
+        demand.layer   = layer;
+        std::vector<SkyLane::Pass> passes;
+        REQUIRE(lanes.place(demand, layer, passes));
+        INFO(layer);
+        CHECK(passes.size() == (layer == 1 ? 0 : layer == 0 ? 1 : size_t(active)));
+        for (const auto& pass : passes) {
+            CHECK(pass.h == Approx(layer == 0 ? .25 : .2).margin(.0001));
+            CHECK(pass.demand < 0);
+            CHECK(pass.z_base + pass.h <= demand.z + .0001);
+        }
+    }
+}
+
+TEST_CASE("SkyLane loads at the first incoming deposition after profile-speed travel", "[SkyLane][GCode]")
+{
+    auto config                                     = configuration();
+    config.travel_speed.values                      = {370.};
+    config.initial_layer_travel_speed.values        = {{40., true}};
+    config.travel_speed_z.value                     = 17.;
+    config.initial_layer_print_height.value         = .2;
+    config.filament_multitool_ramming.values        = {true, true};
+    config.filament_multitool_ramming_volume.values = {5., 8.};
+    config.wipe_tower_wall_type.value               = WipeTowerWallType::wtwRib;
+    config.wipe_tower_fillet_wall.value             = true;
+    config.wipe_tower_extra_rib_length.value        = 8.;
+    config.wipe_tower_rib_width.value               = 8.;
+    SECTION("Explicit Z speed") {}
+    SECTION("Z speed inherits travel and purge profile speeds are disabled")
+    {
+        config.travel_speed_z.value         = 0.;
+        config.skylane_profile_speeds.value = false;
+    }
+    SECTION("No outgoing ramming") { config.filament_multitool_ramming.values = {false, false}; }
+    SECTION("No incoming purge") { config.prime_volume.value = 0.; }
+    const auto   nominal = sequence(12, 3);
+    SkyLaneTower tower;
+    REQUIRE(tower.plan(config, nominal, {}, 5.f));
+    int loads = 0;
+    for (const auto& layer : nominal)
+        for (const auto& original : layer) {
+            const auto  result = tower.place(original);
+            GCodeReader reader;
+            reader.apply_config(config);
+            reader.x()            = result.start_pos.x();
+            reader.y()            = result.start_pos.y();
+            reader.z()            = result.skylane_z;
+            bool         incoming = false, first_xy = false, loaded = false, deposited = false;
+            const double xy_feed = (original.print_z <= .2001f ? 148. : 370.) * 60.;
+            const double z_feed  = config.travel_speed_z.value > 0. ? 17. * 60. : xy_feed;
+            reader.parse_buffer(result.gcode, [&](GCodeReader& state, const GCodeReader::GCodeLine& line) {
+                if (line.raw() == "[change_filament_gcode]") {
+                    incoming = true;
+                    CHECK(state.z() == Approx(result.skylane_change_z).margin(.001));
+                }
+                if (line.raw() + "\n" == SkyLaneTower::load_marker()) {
+                    REQUIRE(incoming);
+                    CHECK_FALSE(loaded);
+                    loaded = true;
+                    ++loads;
+                    if (result.skylane_ram)
+                        CHECK((Vec3d(state.x(), state.y(), state.z()) -
+                               Vec3d(result.tool_change_start_pos.x(), result.tool_change_start_pos.y(), result.skylane_change_z))
+                                  .norm() > .01);
+                }
+                if (!line.cmd_is("G1"))
+                    return;
+                if (incoming && !first_xy && (line.has_x() || line.has_y())) {
+                    CHECK(line.has_x());
+                    CHECK(line.has_y());
+                    first_xy = true;
+                }
+                const double feed = line.has_f() ? line.f() : state.f();
+                if (!line.has_e() && line.dist_XY(state) > .001)
+                    CHECK(feed == Approx(xy_feed).margin(.001));
+                if (!line.has_e() && std::abs(line.dist_Z(state)) > .001)
+                    CHECK(feed == Approx(z_feed).margin(.001));
+                if (incoming && line.extruding(state) && line.dist_XY(state) > .001) {
+                    CHECK(loaded);
+                    deposited = true;
+                }
+                if (loaded && !deposited)
+                    CHECK(std::abs(line.dist_Z(state)) + line.dist_XY(state) < .001);
+            });
+            CHECK(loaded == deposited);
+        }
+    if (config.prime_volume.value > 0.)
+        CHECK(loads > 0);
 }

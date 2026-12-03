@@ -29,6 +29,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <chrono>
 #include <iostream>
 #include <numeric>
@@ -796,7 +797,7 @@ std::string WipeTowerIntegration::append_skylane_tcr(GCode& gcodegen, const Wipe
     if (tcr.is_tool_change) {
         // Ramming ends here before the placeholder. Synchronize the writer so
         // profile macros see the physical position at that instant.
-        writer.travel_to_z(double(tcr.skylane_z) + gcodegen.config().z_offset.value, {}, true);
+        writer.travel_to_z(double(tcr.skylane_change_z) + gcodegen.config().z_offset.value, {}, true);
         writer.travel_to_xy(gcodegen.point_to_gcode(change_object));
         gcodegen.set_last_pos(change_object);
         if (dry && tcr.skylane_has_park) {
@@ -805,20 +806,18 @@ std::string WipeTowerIntegration::append_skylane_tcr(GCode& gcodegen, const Wipe
         }
         change = gcodegen.set_extruder(unsigned(tcr.new_tool), tcr.print_z, false);
         change += writer.travel_to_z(safe_z, "SkyLane clearance after tool change", true);
-        change += writer.travel_to_xy(gcodegen.point_to_gcode(change_object), "Return to SkyLane");
-        change += writer.travel_to_z(double(tcr.skylane_z) + gcodegen.config().z_offset.value, "SkyLane purge", true);
-        gcodegen.set_last_pos(change_object);
-        change += gcodegen.unretract();
     }
     DynamicConfig overrides;
     overrides.set_key_value("change_filament_gcode", new ConfigOptionString(change));
     overrides.set_key_value("layer_num", new ConfigOptionInt(gcodegen.m_layer_index));
     overrides.set_key_value("layer_z", new ConfigOptionFloat(tcr.print_z));
-    overrides.set_key_value("toolchange_z", new ConfigOptionFloat(double(tcr.skylane_z) + gcodegen.config().z_offset.value));
+    overrides.set_key_value("toolchange_z", new ConfigOptionFloat(double(tcr.skylane_change_z) + gcodegen.config().z_offset.value));
     overrides.set_key_value("z_offset", new ConfigOptionFloat(gcodegen.config().z_offset.value));
     // Writer moves use world coordinates and subtract the plate offset. Raw
     // tower G-code must make the same conversion explicitly.
-    const std::string transformed = post_process_wipe_tower_moves(tcr, translation - writer.get_xy_offset(), angle);
+    std::string transformed = post_process_wipe_tower_moves(tcr, translation - writer.get_xy_offset(), angle);
+    if (const size_t load = transformed.find(SkyLaneTower::load_marker()); load != std::string::npos)
+        transformed.insert(load + std::strlen(SkyLaneTower::load_marker()), writer.unretract());
     std::string       expanded;
     unescape_string_cstyle(gcodegen.placeholder_parser_process("skylane_gcode", transformed, tcr.new_tool, &overrides), expanded);
     gcode += expanded;
@@ -1322,6 +1321,7 @@ std::string WipeTowerIntegration::post_process_wipe_tower_moves(const WipeTower:
     Vec2f old_pos(-1000.1f, -1000.1f);
 
     bool isFirstTransform = true;
+    bool skylane_approach = false;
 
     while (gcode_str) {
         std::getline(gcode_str, line); // we read the gcode line by line
@@ -1330,8 +1330,13 @@ std::string WipeTowerIntegration::post_process_wipe_tower_moves(const WipeTower:
         // only pushed to the output when they differ from last time.
         // WT generator can override this by appending the never_skip_tag
         if (line.find("G1 ") == 0 || line.find("G2 ") == 0 || line.find("G3 ") == 0) {
+            if (skylane_approach && line.find('X') == std::string::npos && line.find('Y') == std::string::npos) {
+                gcode_out += line + "\n";
+                continue;
+            }
             std::string cur_gcode_start = line.find("G1 ") == 0 ? "G1 " : (line.find("G2 ") == 0 ? "G2 " : "G3 ");
-            bool        never_skip = false;
+            bool        never_skip      = skylane_approach;
+            skylane_approach            = false;
             auto        it = line.find(WipeTower::never_skip_tag());
             if (it != std::string::npos) {
                 // remove the tag and remember we saw it
@@ -1377,13 +1382,17 @@ std::string WipeTowerIntegration::post_process_wipe_tower_moves(const WipeTower:
                 extruder_offset = extruder_offset_at(tcr.new_tool).cast<float>();
 
                 // If the extruder offset changed, add an extra move so everything is continuous
-                if (extruder_offset != extruder_offset_at(tcr.initial_tool).cast<float>()) {
+                if (tcr.skylane_z < 0.f && extruder_offset != extruder_offset_at(tcr.initial_tool).cast<float>()) {
                     std::ostringstream oss;
                     oss << std::fixed << std::setprecision(3) << "G1 X" << transformed_pos.x() - extruder_offset.x() << " Y"
                         << transformed_pos.y() - extruder_offset.y() << "\n";
                     gcode_out += oss.str();
                 }
             }
+            // SkyLane emits a fresh, explicit XY approach after the macro.
+            // Its first coordinates must survive even if they match the old nozzle's.
+            if (tcr.skylane_z >= 0.f)
+                skylane_approach = true;
             /*old_pos = Vec2f{ -1000.1f, -1000.1f };
             pos = tcr.tool_change_start_pos;
             transformed_pos = pos;*/

@@ -66,6 +66,11 @@ necessarily one model layer or one tool change. The round has a shared outer
 wall. Unused space is closed with open grid, and the tower can split into lanes
 again when the schedule requires it.
 
+A join is delayed if levelling the lanes would require a pass thinner than the
+tower's minimum deposition height. The lanes remain independent until they can
+join with printable passes. Larger levelling steps are divided evenly to avoid
+a thin final remainder.
+
 SkyLane adds structural fill when a lane falls too far behind the model or
 when regions need support before the next round. The foundation is solid and
 the brim follows its outline. Taller neighbouring lanes also reduce the width
@@ -208,6 +213,28 @@ lifts before crossing lanes and leaves the nozzle above the tower. The next
 object extrusion lowers it after travelling away. With ramming disabled,
 non-flexible outgoing tools can arrive retracted and wipe during the
 tool-change retraction. Profile macros remain responsible for docking.
+
+After a tool change, the incoming nozzle stays retracted during the approach
+and descent, then reloads immediately before its first deposition. It does
+not return to the outgoing nozzle's retract point to reload. Tower travel
+uses the configured travel speed, including the first-layer travel setting;
+Z moves use the configured Z travel speed, or the travel speed when Z is set
+to zero. These travel settings apply even when SkyLane profile speeds are off.
+
+On visits with no purge or tool change, structural catch-up is performed
+directly in full-height passes where clearance allows. This avoids splitting
+a 0.20 mm fill into an unnecessary 0.04 mm pass followed by a 0.16 mm pass.
+
+Purge bands use long rows across the tower when the deposited layer below
+provides dense support. Over sparse structure, rows still cross the supporting
+lines to avoid printing into gaps. This reduces short strokes and travel moves
+without changing the allocated material regions or the requested purge volume.
+
+When a shared layer splits into independent lanes, its dense interior can be
+narrower than the new lanes. The first long purge rows fit inside that existing
+foundation instead of reverting to many short crosswise strokes. This adjustment
+preserves purge volume and stays within the assigned material region. Sparse
+foundations retain crosswise strokes where long rows would lack support.
 
 SkyLane is intended to use tower space efficiently when tool changes are
 uneven or occur at closely spaced heights. A smaller footprint or lower

@@ -79,6 +79,7 @@ public:
         // Negative means the conventional, single-plane tower integration.
         float skylane_safe_z = -1.f;
         float skylane_z        = -1.f;
+        float skylane_change_z = -1.f; // outgoing nozzle's height at the tool-change macro
         Vec2f skylane_park     = Vec2f::Zero();
         bool  skylane_has_park = false;
         bool  skylane_ram      = false;

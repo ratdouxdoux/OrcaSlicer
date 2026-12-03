@@ -12,6 +12,10 @@
 
 namespace Slic3r { namespace SkyLane {
 
+// Demands carry float Z coordinates. Do not turn their rounding error into a
+// minimum-height fill; this tolerance is below the emitted G-code's resolution.
+static constexpr double Z_EPSILON = 1e-4;
+
 static const Params& checked_parameters(const Params& p, double depth)
 {
     for (double value : {depth, p.width, p.max_pit, p.hmin, p.hmax, p.r_tip, p.cone_deg, p.line_w, p.fill_density, p.merged_density,
@@ -179,21 +183,44 @@ bool Lanes::place(const Demand& e, int idx, std::vector<Pass>& out)
     } else
         m_base_now = false;
 
+    // A scheduled merge is only useful when every lane can reach the common
+    // surface with printable passes. Keep using the lanes if a small height
+    // difference would need a sub-hmin skim; later purges/fills can absorb it.
+    bool merge_lanes = e.active == 1 && k > 1;
+    if (merge_lanes && !m_merged) {
+        const double top = *std::max_element(m_H.begin(), m_H.end());
+        for (const double height : m_H) {
+            const double gap   = top - height;
+            const int    steps = std::max(1, int(std::ceil(gap / m_p.hmax)));
+            if (gap > Z_EPSILON && gap / steps < m_p.hmin - Z_EPSILON) {
+                merge_lanes = false;
+                break;
+            }
+        }
+    }
+
     // ---- simple zone: all lanes fused into one cell -------------------------------------------
-    if (e.active == 1 && k > 1) {
+    if (merge_lanes) {
         if (!m_merged) {
             // bring every lane up to the highest one (ordinary lane fills, still with their margins)
             const double top = *std::max_element(m_H.begin(), m_H.end());
-            for (int c = 0; c < k; ++c)
-                while (m_H[size_t(c)] < top - 1e-6) {
-                    const double h = std::min(top - m_H[size_t(c)], m_p.hmax);
-                    double       y0, y1;
+            for (int c = 0; c < k; ++c) {
+                const double gap = top - m_H[size_t(c)];
+                if (gap <= Z_EPSILON)
+                    continue;
+                const int    steps = std::max(1, int(std::ceil(gap / m_p.hmax)));
+                const double h     = gap / steps;
+                // Equal steps avoid a final sliver after one or more hmax passes.
+                for (int step = 0; step < steps; ++step) {
+                    double y0, y1;
                     if (band(c, m_H[size_t(c)] + h, y0, y1) < m_p.line_w)
                         return false;
                     m_fill += W * (y1 - y0) * h * m_p.fill_density;
                     push(out, -1, idx, c, h, y0, y1, false);
                     out.back().tool = e.old_tool;
                 }
+            }
+            std::fill(m_H.begin(), m_H.end(), top);
             m_merged = true;
         }
         // the cell is built in ROUNDS, like a classic tower layer: a round is a slab of
@@ -236,8 +263,11 @@ bool Lanes::place(const Demand& e, int idx, std::vector<Pass>& out)
             Hm += h;
             std::fill(m_H.begin(), m_H.end(), Hm);
         };
-        if (m_round_h <= 0.)
-            while (z - Hm > m_p.max_pit + 1e-9) { // safety net: never purge deeper than the pit
+        // With no purge or switch, the final catch-up below can raise the cell
+        // directly. A preliminary pit-limit pass splits a 0.2 mm fill into
+        // 0.04 + 0.16 mm, sometimes triggered by float rounding of the layer Z.
+        if (m_round_h <= 0. && (e.volume > 0.f || e.old_tool != e.new_tool))
+            while (z - Hm > m_p.max_pit + Z_EPSILON) { // safety net: never purge deeper than the pit
                 const double h = std::max(std::min(z - m_p.max_pit - Hm, m_p.hmax), m_p.hmin);
                 m_fill += W * m_depth * h * m_p.merged_density;
                 cell(h, e.old_tool);
@@ -333,7 +363,8 @@ bool Lanes::place(const Demand& e, int idx, std::vector<Pass>& out)
     m_merged = false;
 
     // Lanes in use from here on.
-    const int ka = e.active > 0 ? std::min(e.active, k) : k;
+    // A deferred full-cell merge still needs all lanes, not just lane zero.
+    const int ka = e.active > 1 ? std::min(e.active, k) : k;
     return place_lanes(e, idx, 0, ka, out);
 }
 
@@ -421,8 +452,8 @@ bool Lanes::place_lanes(const Demand& e, int idx, int first_lane, int end_lane, 
 
     // 1b) Safety net: a lane deeper than max_pit below the nozzle (no visit for a while, or an
     //     emission order the plan did not foresee) is filled up to the pit limit BEFORE purging.
-    for (int c = first_lane; c < end_lane; ++c)
-        while (z - m_H[size_t(c)] > m_p.max_pit + 1e-9) {
+    for (int c = first_lane; c < end_lane && (e.volume > 0.f || e.old_tool != e.new_tool); ++c)
+        while (z - m_H[size_t(c)] > m_p.max_pit + Z_EPSILON) {
             const double h = std::max(std::min(z - m_p.max_pit - m_H[size_t(c)], m_p.hmax), m_p.hmin);
             double       y0, y1;
             if (band(c, m_H[size_t(c)] + h, y0, y1) < m_p.line_w)
@@ -496,9 +527,9 @@ bool Lanes::place_lanes(const Demand& e, int idx, int first_lane, int end_lane, 
     const double target = z - std::max(m_p.max_pit - rise, 0.);
     const double goal   = target + (e.volume <= 0.f ? std::clamp(m_p.catch_up, 0., 1.) : 0.) * (z - target);
     for (int c = first_lane; c < end_lane; ++c) {
-        if (!(m_H[size_t(c)] < target - 1e-9))
+        if (!(m_H[size_t(c)] < target - Z_EPSILON))
             continue; // only lanes that hit the limit
-        while (m_H[size_t(c)] < goal - 1e-9 && m_H[size_t(c)] + m_p.hmin <= z + 1e-9) {
+        while (m_H[size_t(c)] < goal - Z_EPSILON && m_H[size_t(c)] + m_p.hmin <= z + Z_EPSILON) {
             const double h = std::min(std::max(std::min(goal - m_H[size_t(c)], m_p.hmax), m_p.hmin), z - m_H[size_t(c)]);
             double       y0, y1;
             if (band(c, m_H[size_t(c)] + h, y0, y1) < m_p.line_w)
