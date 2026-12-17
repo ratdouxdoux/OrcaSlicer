@@ -208,6 +208,13 @@ json ai_slice_outcome(Plater& plater)
     return summary;
 }
 
+bool ai_print_guidance_enabled() { return wxGetApp().app_config->get("ai_print_assistant", "print_guidance") != "0"; }
+
+bool ai_risk_check_enabled()
+{
+    return ai_print_guidance_enabled() && wxGetApp().app_config->get("ai_print_assistant", "risk_check") != "0";
+}
+
 json ai_search_knowledge(const json& arguments)
 {
     AI::validate_knowledge_query(arguments);
@@ -422,7 +429,8 @@ json ai_plate_context(Plater& plater)
     if (plater.printer_technology() == ptFFF) {
         result["design_profile"]   = AI::design_profile(ai_design_config(plater), plater.build_volume().printable_height());
         result["pre_slice_checks"] = pre_slice_checks(plater, *plate, result["objects"]);
-        result["settings_review"]  = settings_review();
+        if (ai_print_guidance_enabled())
+            result["settings_review"] = settings_review();
     }
     return result;
 }
@@ -636,7 +644,7 @@ AI::PreparedModelEdit ai_prepare_model_edit(Plater& plater, const AI::ModelOpera
                 features = &it->second;
         }
     auto result = AI::prepare_model_edit(plater.model(), wxGetApp().preset_bundle->mixed_filaments, colors, resolved, resources_dir(),
-                                         plate_center, settings ? &*settings : nullptr, features, worked);
+                                         plate_center, settings ? &*settings : nullptr, features, worked, ai_print_guidance_enabled());
     if (result.mixes_changed) {
         // Use the same calibrated preview pipeline as the native mixing dialog.
         auto&                       mix = result.mixes.mixed_filaments().back();
@@ -910,6 +918,8 @@ std::vector<std::string> ai_open_cavities(Plater& plater, const std::string& obj
 
 std::vector<AI::PrintRisk> ai_print_risks(Plater& plater, const ModelObject& object)
 {
+    if (!ai_print_guidance_enabled())
+        return {};
     auto           inputs  = ai_support_state(plater, object);
     const auto&    objects = plater.model().objects;
     const auto     index   = std::find(objects.begin(), objects.end(), &object) - objects.begin();
@@ -1063,7 +1073,7 @@ json AIFeatureDetection::take()
     const auto cached = feature_reports().find(m_object_id);
     if (cached == feature_reports().end())
         throw std::runtime_error("The feature report is no longer available. Read get_model_features again.");
-    return AI::feature_report_json(cached->second, m_kinds, m_limit);
+    return AI::feature_report_json(cached->second, m_kinds, m_limit, ai_print_guidance_enabled());
 }
 
 namespace {
@@ -1102,7 +1112,7 @@ void AIPrintRiskMonitor::allow_in_scripts(bool allow) { monitor_in_scripts() = a
 
 bool AIPrintRiskMonitor::allowed() const
 {
-    if (m_plater.printer_technology() != ptFFF || wxGetApp().app_config->get("ai_print_assistant", "risk_check") == "0")
+    if (m_plater.printer_technology() != ptFFF || !ai_risk_check_enabled())
         return false;
     // As GUI_App reads it: a session that was started with a script to run.
     const char* script = boost::nowide::getenv("SNAPMAKER_ORCA_AI_SCRIPT");

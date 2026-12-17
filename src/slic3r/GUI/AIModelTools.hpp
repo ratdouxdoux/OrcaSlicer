@@ -13,6 +13,8 @@
 
 namespace Slic3r::GUI {
 class Plater;
+bool ai_print_guidance_enabled();
+bool ai_risk_check_enabled();
 // Capture on the GUI thread before generating a design. A replacement keeps its object's and part's overrides.
 DynamicPrintConfig                  ai_design_config(Plater& plater, const ModelVolume* generated_part = nullptr);
 nlohmann::json                      ai_plate_context(Plater& plater);

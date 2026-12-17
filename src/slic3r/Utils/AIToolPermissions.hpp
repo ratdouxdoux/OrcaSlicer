@@ -33,11 +33,13 @@ struct Policy
     Mode                  mode     = Mode::ApproveForMe;
     Mode                  mcp_mode = Mode::AgentManaged;
     std::set<std::string> blocked, ask;
+    // Session view of a separate preference. Never merge it into the user's saved blocks.
+    bool print_guidance = true;
 
     bool allows(const std::string& name) const
     {
         const auto* entry = definition(name);
-        if (!entry || blocked.count(name))
+        if (!entry || blocked.count(name) || (!print_guidance && name == "search_knowledge"))
             return false;
         const bool read = entry->at("annotations").value("readOnlyHint", false);
         if (name == "preview_resolve" && mode != Mode::AgentManaged)

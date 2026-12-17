@@ -251,6 +251,8 @@ private:
     {
         namespace P = AIPrintAssistant::Permissions;
         const auto& name = tool.name;
+        if (!policy.print_guidance && name == "search_knowledge")
+            return _L("Print guidance off");
         if (policy.blocked.count(name))
             return _L("Blocked");
         if (!policy.allows(name))

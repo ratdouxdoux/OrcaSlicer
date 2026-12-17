@@ -9,9 +9,18 @@
 namespace Slic3r::AIPrintAssistant {
 using json = nlohmann::json;
 
-DesignBuild::DesignBuild(GenerateModelRequest request, DynamicPrintConfig config, Vec3d bed,
-                         const boost::filesystem::path& executable, bool visual, Placements placements)
-    : m_config(std::move(config)), m_placements(std::move(placements)), m_bed(std::move(bed)), m_executable(executable)
+DesignBuild::DesignBuild(GenerateModelRequest           request,
+                         DynamicPrintConfig             config,
+                         Vec3d                          bed,
+                         const boost::filesystem::path& executable,
+                         bool                           visual,
+                         Placements                     placements,
+                         bool                           print_guidance)
+    : m_config(std::move(config))
+    , m_placements(std::move(placements))
+    , m_bed(std::move(bed))
+    , m_executable(executable)
+    , m_print_guidance(print_guidance)
 {
     auto* object = m_scratch.add_object();
     object->add_volume(make_cube(1., 1., 1.), ModelVolumeType::MODEL_PART, false);
@@ -33,8 +42,12 @@ DesignBuild::DesignBuild(GenerateModelRequest request, DynamicPrintConfig config
                 const bool second = other.ok && (!m_result.ok || other.score > m_result.score);
                 const json comparison = {{"primary", {{"passed", m_result.ok}, {"score", m_result.score}}},
                                          {"alternative", {{"passed", other.ok}, {"score", other.score}}},
-                                         {"selected", second ? "alternative" : m_result.ok ? "primary" : "none"},
-                                         {"criterion", "Required checks first, then fewer print risks. Primary wins ties."}};
+                                         {"selected", second      ? "alternative" :
+                                                      m_result.ok ? "primary" :
+                                                                    "none"},
+                                         {"criterion", m_print_guidance ?
+                                                           "Required checks first, then fewer print risks. Primary wins ties." :
+                                                           "Required checks first, then measured score. Primary wins ties."}};
                 if (second)
                     m_result = std::move(other);
                 m_result.report["comparison"] = comparison;
@@ -198,7 +211,7 @@ DesignBuild::Result DesignBuild::build(const GenerateModelRequest& request, cons
         const auto& name = names[i];
         const auto placement = m_placements.find(name);
         const auto& config = placement == m_placements.end() ? m_config : placement->second.config;
-        const auto angle = feature_params(config).support_angle;
+        const std::optional<double> angle = m_print_guidance ? std::optional<double>(feature_params(config).support_angle) : std::nullopt;
         OpenSCADRun worker(name.empty() ? code : part_program(code, name), m_executable, angle, false);
         while (!worker.done()) {
             if (m_cancel.load())
@@ -216,6 +229,11 @@ DesignBuild::Result DesignBuild::build(const GenerateModelRequest& request, cons
         if (part.mesh.facets_count() > MAX_GENERATED_TRIANGLES || part.mesh.empty() ||
             !part.mesh.bounding_box().size().allFinite() || part.mesh.bounding_box().size().maxCoeff() > 2000.)
             throw std::runtime_error("Check units and simplify the part. Use millimetres and at most one million triangles.");
+        // Missing orientation data would trigger automatic orientation again on import.
+        if (!m_print_guidance) {
+            auto& way   = part.way.emplace();
+            way.written = way.chosen = print_stance(part.mesh.its, Matrix3d::Identity(), feature_params(config).support_angle);
+        }
         DesignPartSpec spec;
         spec.part = name;
         const bool constrained = request.design.is_object();
@@ -297,42 +315,52 @@ DesignBuild::Result DesignBuild::build(const GenerateModelRequest& request, cons
         print_mesh.translate(0.f, 0.f, -float(bounds.min.z()));
         object->volumes.front()->set_mesh(std::move(print_mesh));
         object->invalidate_bounding_box();
-        const auto features = detect_model_features(*object, 0, config, cancelled);
-        const auto advice = feature_advice(features);
-        item["supports_needed"] = advice.supports_needed;
-        if (require_support_free && advice.supports_needed) {
-            item["passed"] = false;
-            if (request.object_id.empty() && request.measurement_sources.contains("suggested_support_free")) {
-                report["review"].push_back({{"part", name}, {"issue", {{"code", "supports_recommended"}}}});
-            } else {
-                item["support_free_required"] = true;
-                passed = false;
-            }
-        }
-        item["print_features"] = design_feature_feedback(features);
-        if (!features.features.empty() && !transform.matrix().isIdentity()) {
-            const Transform3d inverse = transform.inverse();
-            for (auto& issue : item["print_features"]["issues"]) {
-                const auto& lo = issue.at("box_min_mm");
-                const auto& hi = issue.at("box_max_mm");
-                BoundingBoxf3 box;
-                for (int corner = 0; corner < 8; ++corner) {
-                    Vec3d xyz;
-                    for (int a = 0; a < 3; ++a)
-                        xyz[a] = ((corner & (1 << a)) ? hi : lo).at(a).get<double>();
-                    box.merge(Vec3d(inverse * xyz));
+        // A support-free requirement explicitly requested by the user remains a design constraint.
+        const bool check_support_free = require_support_free &&
+                                        (m_print_guidance || !request.measurement_sources.contains("suggested_support_free"));
+        int penalty = 0;
+        if (m_print_guidance || check_support_free) {
+            const auto features = detect_model_features(*object, 0, config, cancelled);
+            const auto advice   = feature_advice(features);
+            if (m_print_guidance)
+                item["supports_needed"] = advice.supports_needed;
+            if (check_support_free && advice.supports_needed) {
+                item["passed"] = false;
+                if (request.object_id.empty() && request.measurement_sources.contains("suggested_support_free")) {
+                    report["review"].push_back({{"part", name}, {"issue", {{"code", "supports_recommended"}}}});
+                } else {
+                    item["support_free_required"] = true;
+                    passed                        = false;
                 }
-                issue["design_box_min_mm"] = {box.min.x(), box.min.y(), box.min.z()};
-                issue["design_box_max_mm"] = {box.max.x(), box.max.y(), box.max.z()};
             }
-            auto& rows = item["print_to_design_3x4"];
-            for (int j = 0; j < 3; ++j)
-                rows.push_back({inverse(j, 0), inverse(j, 1), inverse(j, 2), inverse(j, 3)});
+            if (m_print_guidance) {
+                item["print_features"] = design_feature_feedback(features);
+                if (!features.features.empty() && !transform.matrix().isIdentity()) {
+                    const Transform3d inverse = transform.inverse();
+                    for (auto& issue : item["print_features"]["issues"]) {
+                        const auto&   lo = issue.at("box_min_mm");
+                        const auto&   hi = issue.at("box_max_mm");
+                        BoundingBoxf3 box;
+                        for (int corner = 0; corner < 8; ++corner) {
+                            Vec3d xyz;
+                            for (int a = 0; a < 3; ++a)
+                                xyz[a] = ((corner & (1 << a)) ? hi : lo).at(a).get<double>();
+                            box.merge(Vec3d(inverse * xyz));
+                        }
+                        issue["design_box_min_mm"] = {box.min.x(), box.min.y(), box.min.z()};
+                        issue["design_box_max_mm"] = {box.max.x(), box.max.y(), box.max.z()};
+                    }
+                    auto& rows = item["print_to_design_3x4"];
+                    for (int j = 0; j < 3; ++j)
+                        rows.push_back({inverse(j, 0), inverse(j, 1), inverse(j, 2), inverse(j, 3)});
+                }
+                penalty = advice.supports_needed ? 20 : 0;
+                for (const auto& feature : features.features)
+                    if (feature.kind == "floating" || feature.kind == "thin_wall" || feature.kind == "fine_detail" ||
+                        feature.kind == "narrow_gap")
+                        penalty += feature.kind == "floating" ? 15 : 2;
+            }
         }
-        int penalty = advice.supports_needed ? 20 : 0;
-        for (const auto& feature : features.features)
-            if (feature.kind == "floating" || feature.kind == "thin_wall" || feature.kind == "fine_detail" || feature.kind == "narrow_gap")
-                penalty += feature.kind == "floating" ? 15 : 2;
         score += std::max(0, measured.score - std::min(penalty, 60));
         report["checks"].push_back(std::move(item));
         out.built.push_back({name, std::move(part.mesh), false, std::move(part.way)});
@@ -340,7 +368,8 @@ DesignBuild::Result DesignBuild::build(const GenerateModelRequest& request, cons
     }
     out.score = score / int(names.size());
     if (request.design.is_null())
-        report["contract"] = "No design targets supplied. Only mesh and print checks were run.";
+        report["contract"] = m_print_guidance ? "No design targets supplied. Only mesh and print checks were run." :
+                                                "No design targets supplied. Only mesh and build volume checks were run.";
     if (request.design.contains("assembly")) {
         cancelled();
         std::map<std::string, const TriangleMesh*> meshes;

@@ -161,6 +161,20 @@ TEST_CASE("Assistant design profile resolves the wall material, nozzle and effec
     CHECK(AI::design_profile(config, 280.).at("material").is_null());
 }
 
+TEST_CASE("Switching print guidance changes advice without losing measurements", "[AIPrintAssistant][guidance][fast]")
+{
+    Fixture f;
+    f.add(box(20, 20, 20));
+    const auto report = f.detect();
+    auto       guided = AI::feature_report_json(report);
+    REQUIRE(guided.contains("advice"));
+    const auto plain = AI::feature_report_json(report, {}, 8, false);
+    REQUIRE_FALSE(plain.contains("advice"));
+    CHECK(AI::feature_report_json(report) == guided);
+    guided.erase("advice");
+    CHECK(plain == guided);
+}
+
 TEST_CASE("Assistant features of a plain cube", "[AIPrintAssistant][fast]")
 {
     Fixture f;

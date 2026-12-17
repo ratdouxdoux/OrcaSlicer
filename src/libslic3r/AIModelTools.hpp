@@ -168,6 +168,7 @@ PreparedModelEdit prepare_model_edit(const Model&                    model,
                                      const std::optional<Vec3d>&     new_object_plate_center = std::nullopt,
                                      const DynamicPrintConfig*       object_settings         = nullptr,
                                      const FeatureReport*            features                = nullptr,
-                                     const WorkedMesh*               worked                  = nullptr);
+                                     const WorkedMesh*               worked                  = nullptr,
+                                     bool                            print_guidance          = true);
 
 } // namespace Slic3r::AIPrintAssistant

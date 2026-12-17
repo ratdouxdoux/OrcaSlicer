@@ -17154,6 +17154,22 @@ msgstr "是否在本地显示此打印盘的渲染图？不会将图像发送给
 msgid "Allow the assistant to perform this action outside the preview? Dismiss will not undo it."
 msgstr "是否允许助手在预览之外执行此操作？点击“放弃”无法撤销此操作。"
 
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Print knowledge and expert rules"
+msgstr "工艺知识与专家规则"
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Applies to chat and MCP. Switching starts a new chat. Turn off to disable print knowledge, advice and expert restrictions."
+msgstr "同时影响内置聊天和 MCP。切换会开始新对话。关闭后停用工艺知识库、专家建议和额外工艺限制。"
+
+#: src/slic3r/GUI/AIPrintAssistantDialog.cpp
+msgid "Finish pending work and clear the draft or start a new chat before switching print guidance."
+msgstr "请先处理未完成的操作并清空草稿，或开始新对话后再切换工艺知识与专家规则。"
+
+#: src/slic3r/GUI/AIToolPermissionsDialog.hpp
+msgid "Print guidance off"
+msgstr "工艺知识已关闭"
+
 #: src/slic3r/GUI/AIPrintAssistantDialog.cpp src/slic3r/GUI/AIToolPermissionsDialog.hpp
 msgid "Tool permissions"
 msgstr "工具权限"

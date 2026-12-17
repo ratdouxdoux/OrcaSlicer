@@ -236,7 +236,7 @@ void populate_settings(Context& context)
                              {"value_source", context.scope != Scope::Object ? "edited_preset" :
                                               context.overrides.has(key)     ? "object_override" :
                                                                                "inherited"}};
-        if (keep_default_setting(key))
+        if (context.print_guidance && keep_default_setting(key))
             entry["keep_default"] = true;
         if (!def->enum_values.empty())
             entry["allowed_values"] = def->enum_values;
@@ -268,12 +268,13 @@ Context capture_context(const DynamicPrintConfig& inherited,
                         Scope                     scope,
                         const DynamicPrintConfig* target,
                         const std::string&        target_identity,
-                        const json&               image_context)
+                        const json&               image_context,
+                        bool                      print_guidance)
 {
     if (scope != Scope::Object) {
         if (!target)
             throw std::runtime_error("Select a settings target before requesting changes.");
-        return capture_preset_context(inherited, scope, *target, target_identity, image_context);
+        return capture_preset_context(inherited, scope, *target, target_identity, image_context, print_guidance);
     }
     // FullPrintConfig's FFF defaults omit printer_technology. Match validate()
     // and treat an absent technology as FFF instead of dereferencing nullptr.
@@ -319,6 +320,7 @@ Context capture_context(const DynamicPrintConfig& inherited,
     const auto& volume = *object.volumes.front();
 
     Context context;
+    context.print_guidance  = print_guidance;
     context.scope           = scope;
     context.target_identity = target_identity;
     context.object_id       = object.id();
@@ -347,7 +349,7 @@ Context capture_context(const DynamicPrintConfig& inherited,
            "Preset edits can affect all objects using the preset. Object or plate overrides may shadow them.",
            "Inside a modifier volume its settings override the object's; change them with the set_modifier_settings model "
            "operation.",
-           PROTECTED_SETTINGS_NOTE}}};
+           print_guidance ? PROTECTED_SETTINGS_NOTE : "Printer settings are read-only."}}};
 
     populate_settings(context);
 
@@ -384,11 +386,12 @@ Context capture_preset_context(const DynamicPrintConfig& inherited,
                                Scope                     scope,
                                const DynamicPrintConfig& target,
                                const std::string&        target_identity,
-                               const json&               image_context)
+                               const json&               image_context,
+                               bool                      print_guidance)
 {
     if (scope == Scope::Object)
         throw std::runtime_error("Object settings require an object context.");
-    auto context                             = capture_read_context(inherited, nullptr, scope, &target, target_identity, image_context);
+    auto context = capture_read_context(inherited, nullptr, scope, &target, target_identity, image_context, print_guidance);
     context.read_only                        = false;
     context.public_context["read_only"]      = false;
     context.public_context["settings_basis"] = "Global edited preset; object, part and plate overrides are not applied.";
@@ -396,7 +399,7 @@ Context capture_preset_context(const DynamicPrintConfig& inherited,
         {"Preset edits affect all objects using the preset. Object, part or plate overrides may shadow them.",
          "Copy the empty object_id for preset changes; no object selection is required.",
          "Use get_slice_context separately to inspect an existing slice.",
-         PROTECTED_SETTINGS_NOTE};
+         print_guidance ? PROTECTED_SETTINGS_NOTE : "Printer settings are read-only."};
     context.public_context.erase("context_id");
     context.id = fingerprint({{"context", context.public_context}, {"target_identity", target_identity}}, context, nullptr);
     context.public_context["context_id"] = context.id;
@@ -408,7 +411,8 @@ Context capture_read_context(const DynamicPrintConfig& inherited,
                              Scope                     scope,
                              const DynamicPrintConfig* target,
                              const std::string&        target_identity,
-                             const json&               image_context)
+                             const json&               image_context,
+                             bool                      print_guidance)
 {
     const auto* technology = inherited.option("printer_technology");
     if (technology && static_cast<PrinterTechnology>(technology->getInt()) != ptFFF)
@@ -417,6 +421,7 @@ Context capture_read_context(const DynamicPrintConfig& inherited,
     if (scope == Scope::Printer)
         throw std::runtime_error("The assistant does not edit printer settings. Tell the user which printer setting to change.");
     Context context;
+    context.print_guidance  = print_guidance;
     context.read_only       = true;
     context.scope           = scope;
     context.target_identity = target_identity;
@@ -660,7 +665,7 @@ t_config_option_keys keep_default_changes(const Context& current, const Proposal
     for (const auto& key : proposal.changes.keys()) {
         const auto* now   = current.effective.option(key);
         const auto* after = proposal.changes.option(key);
-        if (keep_default_setting(key) && now && now->type() == after->type() && *now != *after)
+        if (current.print_guidance && keep_default_setting(key) && now && now->type() == after->type() && *now != *after)
             keys.push_back(key);
     }
     return keys;
@@ -696,7 +701,8 @@ DynamicPrintConfig prepare_apply(const Context&              current,
             throw std::runtime_error("Keep the number and order of array elements unchanged: " + key);
         if (*before == *after)
             continue;
-        if (keep_default_setting(key) && std::find(confirmed_defaults.begin(), confirmed_defaults.end(), key) == confirmed_defaults.end())
+        if (current.print_guidance && keep_default_setting(key) &&
+            std::find(confirmed_defaults.begin(), confirmed_defaults.end(), key) == confirmed_defaults.end())
             throw std::runtime_error(key + " normally stays at its default, which already prints well. The assistant may change it only "
                                            "when the user asked for this setting, and the user must confirm the change in the chat.");
         candidate.set_key_value(key, proposal.changes.option(key)->clone());
@@ -757,7 +763,10 @@ bool shares_walls(const std::string& key)
     return keys.count(key) > 0;
 }
 
-DynamicPrintConfig prepare_modifier_settings(const DynamicPrintConfig& object_settings, const DynamicPrintConfig& current, const json& settings)
+DynamicPrintConfig prepare_modifier_settings(const DynamicPrintConfig& object_settings,
+                                             const DynamicPrintConfig& current,
+                                             const json&               settings,
+                                             bool                      print_guidance)
 {
     if (!settings.is_object() || settings.empty() || settings.size() > 64)
         throw std::runtime_error("Give a modifier 1 to 64 settings.");
@@ -771,7 +780,7 @@ DynamicPrintConfig prepare_modifier_settings(const DynamicPrintConfig& object_se
                                      ". Modifiers take per-region settings such as walls, infill and speeds; object-wide settings such "
                                      "as layer height apply to the whole object.");
         // The confirmation for these settings belongs to propose_settings.
-        if (keep_default_setting(it.key()))
+        if (print_guidance && keep_default_setting(it.key()))
             throw std::runtime_error(it.key() + " normally stays at its default, which already prints well, and cannot be set in a "
                                                 "modifier. If the user asked for it, propose it for the object with propose_settings.");
         if (it.value().is_null()) {

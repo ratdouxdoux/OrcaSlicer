@@ -22940,7 +22940,7 @@ void Plater::sync_ai_print_risks()
     if (manager == nullptr)
         return;
     auto&      shown = p->ai_risk_shown;
-    const bool on    = printer_technology() == ptFFF && wxGetApp().app_config->get("ai_print_assistant", "risk_check") != "0";
+    const bool on    = printer_technology() == ptFFF && ai_risk_check_enabled();
     // What each object of the current plate should be warned about now, and whether the assistant has a fix for it.
     std::map<ObjectID, std::pair<std::string, bool>> wanted;
     if (PartPlate* plate = on ? get_partplate_list().get_curr_plate() : nullptr)

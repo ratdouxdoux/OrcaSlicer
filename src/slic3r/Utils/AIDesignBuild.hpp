@@ -28,8 +28,13 @@ public:
         std::vector<OpenSCADRun::Result> outcomes;
         nlohmann::json                  report;
     };
-    DesignBuild(GenerateModelRequest request, DynamicPrintConfig config, Vec3d bed,
-                const boost::filesystem::path& executable = find_openscad(), bool visual = false, Placements placements = {});
+    DesignBuild(GenerateModelRequest           request,
+                DynamicPrintConfig             config,
+                Vec3d                          bed,
+                const boost::filesystem::path& executable     = find_openscad(),
+                bool                           visual         = false,
+                Placements                     placements     = {},
+                bool                           print_guidance = true);
     ~DesignBuild();
     DesignBuild(const DesignBuild&) = delete;
     DesignBuild& operator=(const DesignBuild&) = delete;
@@ -46,6 +51,7 @@ private:
     Placements              m_placements;
     Vec3d                   m_bed;
     boost::filesystem::path m_executable;
+    bool                    m_print_guidance;
     Model                   m_scratch;
     Result                  m_result;
     std::thread             m_thread;

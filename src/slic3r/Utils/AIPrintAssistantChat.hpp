@@ -19,8 +19,8 @@ struct ChatToolCall
 
 // Both catalogs are immutable and use tools/list shape. Chat discovery and
 // direct calls share the provider-safe contracts, including the repair rules.
-const nlohmann::json& shared_tool_registry();
-const nlohmann::json& chat_tool_registry();
+const nlohmann::json& shared_tool_registry(bool print_guidance = true);
+const nlohmann::json& chat_tool_registry(bool print_guidance = true);
 bool is_workspace_tool(const std::string& name);
 bool is_model_alias(const std::string& name);
 // A caller-owned snapshot for exporting the MCP catalog.

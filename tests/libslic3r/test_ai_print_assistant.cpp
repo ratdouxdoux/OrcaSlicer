@@ -568,6 +568,73 @@ TEST_CASE("Assistant changes keep-default settings only with the user's confirma
     CHECK_NOTHROW(AI::prepare_modifier_settings(fixture.inherited, {}, {{"wall_loops", 4}}));
 }
 
+TEST_CASE("All expert defaults can be proposed without extra confirmation when guidance is off", "[AIPrintAssistant][guidance][fast]")
+{
+    Fixture     fixture;
+    const auto& config  = fixture.inherited;
+    const auto  guided  = AI::capture_preset_context(config, AI::Scope::Process, config);
+    const auto  plain   = AI::capture_preset_context(config, AI::Scope::Process, config, {}, json::array(), false);
+    size_t      checked = 0;
+    for (const auto& entry : guided.public_context.at("settings")) {
+        if (!entry.contains("keep_default"))
+            continue;
+        const auto key = entry.at("key").get<std::string>();
+        INFO(key);
+        auto value = entry.at("current_value");
+        if (value.is_boolean())
+            value = !value.get<bool>();
+        else if (value.is_array()) {
+            REQUIRE_FALSE(value.empty());
+            if (value.front().is_boolean())
+                value.front() = !value.front().get<bool>();
+            else
+                value.front() = value.front() == 1.0 ? 2.0 : 1.0;
+            value = value.dump();
+        } else {
+            const auto& choices = entry.at("allowed_values");
+            REQUIRE(choices.size() > 1);
+            value = choices.at(0) == value ? choices.at(1) : choices.at(0);
+        }
+        const json      changes    = {{{"key", key}, {"value", value}}};
+        const auto      restricted = AI::parse_proposal(proposal_json(guided, changes).dump());
+        const auto      allowed    = AI::parse_proposal(proposal_json(plain, changes).dump());
+        AI::Transaction transaction;
+        CHECK(AI::keep_default_changes(guided, restricted) == t_config_option_keys{key});
+        CHECK_THROWS(AI::prepare_apply(guided, restricted, transaction));
+        CHECK_NOTHROW(AI::prepare_apply(plain, allowed, transaction));
+        CHECK(transaction.changed_keys == t_config_option_keys{key});
+        ++checked;
+    }
+    CHECK(checked == 19);
+}
+
+TEST_CASE("Unguided edits keep native scope, value and stale context checks", "[AIPrintAssistant][guidance][fast]")
+{
+    Fixture fixture;
+    for (auto scope : {AI::Scope::Object, AI::Scope::Process}) {
+        const auto& config = fixture.inherited;
+        const auto  guided = AI::capture_context(config, *fixture.object, scope, &config);
+        const auto  plain  = AI::capture_context(config, *fixture.object, scope, &config, {}, json::array(), false);
+        CHECK(plain.id != guided.id);
+        CHECK(plain.editable_keys == guided.editable_keys);
+        const auto result = AI::run_read_tool(plain, {"read", "get_print_context", json::object()});
+        CHECK_FALSE(result.contains("keep_default_settings"));
+        CHECK(result["limitations"].dump().find("keep_default") == std::string::npos);
+        for (const auto& setting : plain.public_context["settings"])
+            CHECK_FALSE(setting.contains("keep_default"));
+        const auto proposal = AI::parse_proposal(
+            proposal_json(plain, {{{"key", "make_overhang_printable"}, {"value", !config.opt_bool("make_overhang_printable")}}}).dump());
+        CHECK(AI::keep_default_changes(plain, proposal).empty());
+        AI::Transaction transaction;
+        CHECK_NOTHROW(AI::prepare_apply(plain, proposal, transaction));
+        CHECK_THROWS(AI::prepare_apply(guided, proposal, transaction, {"make_overhang_printable"}));
+    }
+    CHECK_NOTHROW(AI::prepare_modifier_settings(fixture.inherited, {}, {{"detect_overhang_wall", false}}, false));
+    CHECK_THROWS(AI::prepare_modifier_settings(fixture.inherited, {}, {{"wall_loops", -1}}, false));
+    CHECK_THROWS(AI::prepare_modifier_settings(fixture.inherited, {}, {{"layer_height", 0.12}}, false));
+    CHECK_THROWS(AI::capture_context(fixture.inherited, *fixture.object, AI::Scope::Printer, &fixture.inherited, {}, json::array(), false));
+}
+
 TEST_CASE("Assistant native scopes exclude credentials bookkeeping and other targets", "[AIPrintAssistant][fast]")
 {
     Fixture fixture;
@@ -2379,6 +2446,28 @@ TEST_CASE("Approval depends on the resolved action, target and explicit ask rule
     CHECK_THROWS_AS(P::require_allowed(full, "object_transform", json::object()), P::Denied);
 }
 
+TEST_CASE("Print guidance restricts knowledge without changing saved tool rules", "[AIPrintAssistant][MCP][guidance][fast]")
+{
+    namespace P = AI::Permissions;
+    for (auto mode : {P::Mode::ReadOnly, P::Mode::AskFirst, P::Mode::AgentManaged}) {
+        P::Policy policy;
+        policy.mode       = mode;
+        const auto saved  = P::serialize(policy);
+        const json nested = {{"tool", "search_knowledge"}, {"args", {{"query", "nozzle"}}}};
+        REQUIRE(policy.allows_call("tool_call", nested));
+        policy.print_guidance = false;
+        CHECK_FALSE(policy.allows("search_knowledge"));
+        CHECK_FALSE(policy.allows_call("tool_call", nested));
+        CHECK(policy.allows("get_model_features"));
+        CHECK(policy.allows("propose_settings") == (mode != P::Mode::ReadOnly));
+        CHECK(P::serialize(policy) == saved);
+        policy.print_guidance = true;
+        CHECK(policy.allows_call("tool_call", nested));
+        policy.blocked.insert("search_knowledge");
+        CHECK_FALSE(policy.allows_call("tool_call", nested));
+    }
+}
+
 TEST_CASE("Assistant blocks alternate command names without disabling unrelated operations",
           "[AIPrintAssistant][MCP][AIToolPermissions][fast]")
 {
@@ -2536,6 +2625,34 @@ TEST_CASE("Assistant enforces restrictions at both the dispatcher and canonical 
     policy.blocked = {"edit_model_code"};
     CHECK_THROWS_AS(pass("generate_model", {{"object_id", "9"}}), std::runtime_error);
     CHECK_NOTHROW(pass("generate_model", {{"object_id", ""}}));
+}
+
+TEST_CASE("Unguided requests omit expert prompts and preserve editing protocols", "[AIPrintAssistant][guidance][fast]")
+{
+    for (auto provider : {AI::Provider::Anthropic, AI::Provider::OpenRouter}) {
+        AI::Permissions::Policy policy;
+        const auto              history = json::array({AI::chat_user_message(provider, "Inspect this part")});
+        const auto              request = [&] {
+            return AI::make_chat_request(provider, AI::provider_info(provider).default_model, history, {}, AI::DesignToolMode::Normal,
+                                                      false, false, &policy);
+        };
+        const auto guided     = request();
+        policy.print_guidance = false;
+        const auto plain      = request();
+        for (const auto* hint : {"search_knowledge", "print_risks", "advice.supports", "advice.brim", "keep_default", "settings_review",
+                                 "The defaults already print well", "print_check"}) {
+            INFO(hint);
+            CHECK(guided.find(hint) != std::string::npos);
+            CHECK(plain.find(hint) == std::string::npos);
+        }
+        for (const auto* protocol : {"get_model_features", "get_print_context", "propose_settings", "pre_slice_checks",
+                                     "request_edit_scope", "Never change printer", "get_slice_context"})
+            CHECK(plain.find(protocol) != std::string::npos);
+        policy.print_guidance = true;
+        CHECK(request() == guided);
+    }
+    CHECK(AI::shared_tool_registry(false).dump().find("keep_default") == std::string::npos);
+    CHECK(AI::chat_tool_registry(false).dump().find("advice says") == std::string::npos);
 }
 
 TEST_CASE("Provider requests respect tool permissions without changing the advertised MCP catalog",

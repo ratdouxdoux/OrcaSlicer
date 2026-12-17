@@ -1378,6 +1378,7 @@ AIPrintAssistantPanel::AIPrintAssistantPanel(wxWindow* parent, Plater* plater, s
 {
     auto& config = *wxGetApp().app_config;
     m_permissions = AI::Permissions::parse(config.get("ai_print_assistant", "tool_permissions"));
+    m_permissions.print_guidance = ai_print_guidance_enabled();
     m_saved_chat  = m_permissions.mode;
     const auto recorded = config.get("ai_print_assistant", "provider");
     std::string credential_error;
@@ -2252,7 +2253,10 @@ void AIPrintAssistantPanel::save_permissions(wxWindow* parent, const AI::Permiss
     const std::string section = "ai_print_assistant";
     const auto previous = config.has_section(section) ? config.get_section(section) : std::map<std::string, std::string>{};
     try {
-        config.set(section, "tool_permissions", AI::Permissions::serialize(stored));
+        if (draft.print_guidance != m_permissions.print_guidance)
+            config.set(section, "print_guidance", std::string(draft.print_guidance ? "1" : "0"));
+        else
+            config.set(section, "tool_permissions", AI::Permissions::serialize(stored));
         config.save();
         if (config.dirty())
             throw std::runtime_error(to_utf8(_L("The assistant settings could not be saved.")));
@@ -2667,6 +2671,33 @@ void AIPrintAssistantPanel::settings()
 #endif
         access->Layout();
     };
+    auto* guidance = new wxCheckBox(access, wxID_ANY, _L("Print knowledge and expert rules"));
+    guidance->SetValue(m_permissions.print_guidance);
+    access->GetSizer()->Add(guidance, 0, wxTOP, gap);
+    const auto can_switch = [this] {
+        return !busy() && !m_script && !mcp_active() && !m_prompt_edit && !m_model_operation && !m_continue && !m_repair.pending() &&
+               !(m_preview && m_preview->pending()) && m_prompt->IsEmpty() && m_images.empty() && !m_archive_dirty;
+    };
+    guidance->Enable(can_switch());
+    page_label(access, guidance->IsEnabled() ?
+                           _L("Applies to chat and MCP. Switching starts a new chat. Turn off to disable print knowledge, advice and "
+                              "expert restrictions.") :
+                           _L("Finish pending work and clear the draft or start a new chat before switching print guidance."));
+    guidance->Bind(wxEVT_CHECKBOX, [&, guidance](wxCommandEvent&) {
+        const bool previous = m_permissions.print_guidance;
+        if (can_switch() && guidance->GetValue() != previous) {
+            auto draft           = m_permissions;
+            draft.print_guidance = guidance->GetValue();
+            save_permissions(&dialog, draft);
+        }
+        guidance->SetValue(m_permissions.print_guidance);
+        if (previous == m_permissions.print_guidance)
+            return;
+        new_chat();
+        m_plater->sync_ai_print_risks();
+        refresh_permissions();
+    });
+
     // This editor saves independently, including for MCP-only users without a provider.
     auto* permissions = assistant_button(access, _L("Tool permissions"));
     permissions->SetName(_L("Tool permissions"));
@@ -2758,9 +2789,12 @@ void AIPrintAssistantPanel::settings()
         }
     });
     dialog.SetSizer(root);
-    dialog.SetMinSize(FromDIP(wxSize(560, 430)));
     refresh_permissions();
     show_provider(initial);
+    auto size = FromDIP(wxSize(560, 430));
+    size.IncTo(dialog.GetBestSize());
+    dialog.SetMinSize(size);
+    dialog.SetSize(size);
     wxGetApp().UpdateDlgDarkUI(&dialog);
     select_page(0);
     dialog.CentreOnScreen();
@@ -3997,7 +4031,8 @@ AIPrintAssistantPanel::ToolRoute AIPrintAssistantPanel::route_tool(AI::ChatToolC
 {
     namespace W          = mcp_workspace;
     namespace MC         = AI::McpCommands;
-    const auto& tools    = mcp_active() ? AI::shared_tool_registry() : AI::chat_tool_registry();
+    const auto& tools    = mcp_active() ? AI::shared_tool_registry(m_permissions.print_guidance) :
+                                          AI::chat_tool_registry(m_permissions.print_guidance);
     auto&       name     = call.name;
     auto&       args     = call.arguments;
     if (name == "tool_call" && !m_permissions.allows(name))
@@ -4176,7 +4211,10 @@ AIPrintAssistantPanel::ToolRoute AIPrintAssistantPanel::route_tool(AI::ChatToolC
                        {"proposal_pending", m_model_operation.has_value()},
                        {"plate_index", m_plater->get_partplate_list().get_curr_plate_index()}};
         status["permission_mode"] = AI::Permissions::mode_name(m_permissions.mode);
+        status["print_guidance"]  = m_permissions.print_guidance;
         status["blocked_tools"] = m_permissions.blocked;
+        if (!m_permissions.print_guidance && !m_permissions.blocked.count("search_knowledge"))
+            status["blocked_tools"].push_back("search_knowledge");
         status["automatic_tools"] = json::array();
         if (mcp_active()) {
             status["approval_handler"] = "client";
@@ -5553,8 +5591,9 @@ void AIPrintAssistantPanel::start_generation(const AI::ChatToolCall& call, bool 
         mcp_active() ? m_mcp_view :
 #endif
         allow_model_views();
-    wait.run = std::make_unique<AI::DesignBuild>(request, std::move(config),
-        Vec3d(size.x(), size.y(), m_plater->build_volume().printable_height()), AI::find_openscad(), visual, std::move(placements));
+    wait.run     = std::make_unique<AI::DesignBuild>(request, std::move(config),
+                                                     Vec3d(size.x(), size.y(), m_plater->build_volume().printable_height()),
+                                                     AI::find_openscad(), visual, std::move(placements), m_permissions.print_guidance);
     wait.call    = call;
     wait.request = std::move(request);
     wait.since   = std::chrono::steady_clock::now();
@@ -5657,6 +5696,12 @@ void AIPrintAssistantPanel::poll_generation()
             } catch (const std::exception& error) {
                 m_tool_summary = from_utf8(error.what());
                 finish_generation({{"status", "failed"}, {"message", error.what()}}, true);
+                return;
+            }
+            if (!m_permissions.print_guidance) {
+                if (wait.card && wait.card->check)
+                    wait.card->check->Hide();
+                finish_generation(std::move(*wait.result), false);
                 return;
             }
             update_activity(_L("Checking printability..."));
@@ -5898,9 +5943,10 @@ void AIPrintAssistantPanel::import_generated(GenerationWait& wait)
     if (review)
         result["next"] = "The model is on the plate. Explain the specific unverified checks and any supports needed. "
                          "Do not regenerate solely to silence a review warning.";
-    result["print_check_means"] = "How each object prints as it stands now, by the fixed rules of get_model_features. Where "
-                                  "supports_needed is true, or thin walls or areas in mid-air are counted, change the design, lay the "
-                                  "part another way up or split it, and say so to the user only when it has to stay.";
+    if (m_permissions.print_guidance)
+        result["print_check_means"] = "How each object prints as it stands now, by the fixed rules of get_model_features. Where "
+                                      "supports_needed is true, or thin walls or areas in mid-air are counted, change the design, lay the "
+                                      "part another way up or split it, and say so to the user only when it has to stay.";
     if (turned)
         result["turned_means"] = "The application laid that part another way up than the program draws it, because it prints "
                                  "better so: program_up is the direction of the program's space that points up on the plate now. "
@@ -6374,7 +6420,7 @@ void AIPrintAssistantPanel::display_proposal(AI::Proposal proposal, const t_conf
         validate_preset_candidate(candidate);
     // Object and shared-preset settings apply to all instances, including those on other plates.
     const auto& changed_keys = transaction.changed_keys;
-    if (std::find(changed_keys.begin(), changed_keys.end(), "wipe_on_loops") != changed_keys.end() &&
+    if (m_permissions.print_guidance && std::find(changed_keys.begin(), changed_keys.end(), "wipe_on_loops") != changed_keys.end() &&
         proposal.changes.opt_bool("wipe_on_loops")) {
         const double height = m_plater->build_volume().printable_height();
         if (context.scope == AI::Scope::Object)
@@ -6515,7 +6561,7 @@ void AIPrintAssistantPanel::show_turn_settings()
 json AIPrintAssistantPanel::prepare_supports(const AI::Proposal& proposal)
 {
     json blocked = json::array();
-    if (!proposal.changes.has("enable_support") && !proposal.changes.has("support_type"))
+    if (!m_permissions.print_guidance || (!proposal.changes.has("enable_support") && !proposal.changes.has("support_type")))
         return blocked;
     auto* plate = m_plater->get_partplate_list().get_curr_plate();
     if (!plate)
@@ -6595,6 +6641,8 @@ json AIPrintAssistantPanel::block_cavities(const std::string& id, const std::str
 
 bool AIPrintAssistantPanel::show_risk_card(const std::string& object_id, bool from_link)
 {
+    if (!ai_risk_check_enabled())
+        return false;
     // While the assistant works the transcript is its own: the card comes when it has finished.
     if (busy() || m_activity) {
         if (from_link) {
@@ -6922,7 +6970,7 @@ void AIPrintAssistantPanel::answer_risk_card(const std::shared_ptr<RiskCard>& ca
 
 void AIPrintAssistantPanel::offer_risk_fixes()
 {
-    if (m_plater->printer_technology() != ptFFF || wxGetApp().app_config->get("ai_print_assistant", "risk_check") == "0")
+    if (m_plater->printer_technology() != ptFFF || !ai_risk_check_enabled())
         return;
     auto* plate = m_plater->get_partplate_list().get_curr_plate();
     if (!plate)
@@ -7312,18 +7360,22 @@ AI::Context AIPrintAssistantPanel::current_context(ModelObject** object, const s
     const auto  images = AI::image_context(m_turn_images);
     AI::Context context;
     if (tab)
-        context = AI::capture_preset_context(inherited, selected_scope(), *tab->get_config(), identity, images);
+        context = AI::capture_preset_context(inherited, selected_scope(), *tab->get_config(), identity, images,
+                                             m_permissions.print_guidance);
     else if (selected) {
         try {
-            context = AI::capture_context(inherited, *selected, selected_scope(), tab ? tab->get_config() : nullptr, identity, images);
+            context = AI::capture_context(inherited, *selected, selected_scope(), tab ? tab->get_config() : nullptr, identity, images,
+                                          m_permissions.print_guidance);
         } catch (const std::runtime_error& error) {
             if (!inspect)
                 throw;
-            context = AI::capture_read_context(inherited, selected, selected_scope(), tab ? tab->get_config() : nullptr, identity, images);
+            context = AI::capture_read_context(inherited, selected, selected_scope(), tab ? tab->get_config() : nullptr, identity, images,
+                                               m_permissions.print_guidance);
             context.public_context["editing_unavailable"] = error.what();
         }
     } else
-        context = AI::capture_read_context(inherited, nullptr, selected_scope(), tab ? tab->get_config() : nullptr, identity, images);
+        context = AI::capture_read_context(inherited, nullptr, selected_scope(), tab ? tab->get_config() : nullptr, identity, images,
+                                           m_permissions.print_guidance);
     context.public_context["plate_context"] = ai_plate_context(*m_plater);
     context.public_context["read_only"]     = context.read_only;
     if (object != nullptr)

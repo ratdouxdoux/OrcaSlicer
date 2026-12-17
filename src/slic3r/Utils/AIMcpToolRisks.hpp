@@ -103,7 +103,7 @@ inline ToolRisk tool_risk(std::string_view id)
 
 // MCP annotations describe the broadest effect of any legal argument set.
 // Sensitivity is separate: even a read can disclose a private design.
-inline void describe_risks(nlohmann::json& tool)
+inline void describe_risks(nlohmann::json& tool, bool print_guidance = true)
 {
     const auto& id = tool.at("name").get_ref<const std::string&>();
     auto& hints = tool.at("annotations");
@@ -133,7 +133,7 @@ inline void describe_risks(nlohmann::json& tool)
         description = "Return a question and options to the calling agent. Ask the user in your client and wait for their answer.";
     else if (id == "request_edit_scope")
         description = "Switch to object, process or filament scope. Check the returned scope and read get_print_context again.";
-    else if (id == "propose_settings")
+    else if (id == "propose_settings" && print_guidance)
         description = "Validate changes and update the live preview. Give the basis, reference and expected impact of each change. "
                       "Check keep_default settings carefully. Apply keeps the preview and Dismiss restores the previous state.";
     else if (id == "tool_call")

@@ -800,7 +800,8 @@ PreparedModelEdit prepare_model_edit(const Model&                    original,
                                      const std::optional<Vec3d>&     new_object_plate_center,
                                      const DynamicPrintConfig*       object_settings,
                                      const FeatureReport*            features,
-                                     const WorkedMesh*               worked)
+                                     const WorkedMesh*               worked,
+                                     bool                            print_guidance)
 {
     // The same strict validation applies to model proposals and offline callers.
     parse_model_operation({{"context_id", operation.context_id},
@@ -1154,8 +1155,9 @@ PreparedModelEdit prepare_model_edit(const Model&                    original,
                 throw std::runtime_error("Choose a modifier volume.");
         }
         if (!blocker) {
-            auto candidate = prepare_modifier_settings(*object_settings, volume->config.get(), p.at("settings"));
-            if (p.at("settings").contains("wipe_on_loops") && candidate.has("wipe_on_loops") && candidate.opt_bool("wipe_on_loops") &&
+            auto candidate = prepare_modifier_settings(*object_settings, volume->config.get(), p.at("settings"), print_guidance);
+            if (print_guidance && p.at("settings").contains("wipe_on_loops") && candidate.has("wipe_on_loops") &&
+                candidate.opt_bool("wipe_on_loops") &&
                 !(volume->config.get().has("wipe_on_loops") && volume->config.get().opt_bool("wipe_on_loops")) &&
                 object_settings->has("printable_height"))
                 check_loop_wipe(object, object_settings->opt_float("printable_height"));

@@ -39,6 +39,7 @@ std::string      tidy_context_id(std::string id);
 struct Context
 {
     bool                 read_only = false;
+    bool                 print_guidance = true;
     Scope                scope     = Scope::Object;
     std::string          target_identity;
     t_config_option_keys editable_keys;
@@ -88,13 +89,15 @@ Context capture_context(const DynamicPrintConfig& inherited,
                         Scope                     scope           = Scope::Object,
                         const DynamicPrintConfig* target          = nullptr,
                         const std::string&        target_identity = {},
-                        const nlohmann::json&     image_context   = nlohmann::json::array());
+                        const nlohmann::json&     image_context   = nlohmann::json::array(),
+                        bool                      print_guidance  = true);
 // Global presets do not require printable geometry or a selected object.
 Context capture_preset_context(const DynamicPrintConfig& inherited,
                                Scope                     scope,
                                const DynamicPrintConfig& target,
                                const std::string&        target_identity = {},
-                               const nlohmann::json&     image_context   = nlohmann::json::array());
+                               const nlohmann::json&     image_context   = nlohmann::json::array(),
+                               bool                      print_guidance  = true);
 // Resolve a stable ID among the active plate's objects. Without an ID, only a
 // sole distinct object is inferred; empty/ambiguous plates return nullptr.
 ModelObject* resolve_settings_object(const std::vector<ModelObject*>& plate_objects, const std::string& object_id = {});
@@ -105,7 +108,8 @@ Context        capture_read_context(const DynamicPrintConfig& inherited,
                                     Scope                     scope,
                                     const DynamicPrintConfig* target          = nullptr,
                                     const std::string&        target_identity = {},
-                                    const nlohmann::json&     image_context   = nlohmann::json::array());
+                                    const nlohmann::json&     image_context   = nlohmann::json::array(),
+                                    bool                      print_guidance  = true);
 nlohmann::json proposal_schema();
 nlohmann::json parse_json(const std::string& text, size_t size_limit = 64 * 1024);
 Proposal       parse_proposal(const std::string& text);
@@ -122,11 +126,12 @@ DynamicPrintConfig prepare_apply(const Context&              current,
                                  const t_config_option_keys& confirmed_defaults = {});
 DynamicPrintConfig prepare_revert(const Context& current, const Transaction& transaction);
 // A modifier's settings after applying `settings` (key: value, null removes a
-// key) to `current`. Only per-region keys, and no keep-default settings;
+// key) to `current`. Only per-region keys, excluding protected defaults when guided;
 // validated over the object's settings.
 DynamicPrintConfig prepare_modifier_settings(const DynamicPrintConfig& object_settings,
                                              const DynamicPrintConfig& current,
-                                             const nlohmann::json&     settings);
+                                             const nlohmann::json&     settings,
+                                             bool                      print_guidance = true);
 // How the slicer treats a per-region setting where a modifier cuts through solid
 // material. Regions that differ in a wall-splitting setting get walls of their
 // own, so the walls are split along the cut (Layer::is_perimeter_compatible).

@@ -1820,7 +1820,7 @@ json design_feature_feedback(const FeatureReport& report, size_t limit)
             {"issues", std::move(issues)}, {"omitted", omitted}};
 }
 
-json feature_report_json(const FeatureReport& report, const std::vector<std::string>& kinds, size_t limit)
+json feature_report_json(const FeatureReport& report, const std::vector<std::string>& kinds, size_t limit, bool print_guidance)
 {
     for (const auto& kind : kinds)
         if (!definitions().count(kind))
@@ -1878,16 +1878,17 @@ json feature_report_json(const FeatureReport& report, const std::vector<std::str
             {"counts", counts},
             {"features", features},
             {"omitted", omitted},
-            // From every feature, whichever kinds were asked for and however many are listed.
-            {"advice", feature_advice(report).json},
             {"definitions", defined},
             {"coordinates", "World millimetres, like get_model_context."}};
+    // Derive advice from the full report only when requested. The cached measurements are shared.
+    if (print_guidance)
+        result["advice"] = feature_advice(report).json;
     if (limit < asked)
         result["listed_per_kind"] = {{"listed", limit},
                                      {"asked", asked},
                                      {"note", "A report lists at most " + std::to_string(MAX_LISTED_FEATURES) +
                                                   " features, so each kind shows fewer of its largest. Ask for fewer kinds to see more "
-                                                  "of each; counts and advice cover every feature."}};
+                                                  "of each; counts cover every feature."}};
     return result;
 }
 

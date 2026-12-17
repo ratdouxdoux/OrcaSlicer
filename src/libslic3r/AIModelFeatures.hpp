@@ -104,7 +104,10 @@ FeatureAdvice feature_advice(const FeatureReport& report);
 // Design feedback uses the report's print-oriented XYZ frame in mm. It does not re-centre the part.
 // The most significant example of each kind comes first. At most 12 examples in all.
 nlohmann::json design_feature_feedback(const FeatureReport& report, size_t limit = 6);
-nlohmann::json feature_report_json(const FeatureReport& report, const std::vector<std::string>& kinds = {}, size_t limit = 8);
+nlohmann::json                  feature_report_json(const FeatureReport&            report,
+                                                    const std::vector<std::string>& kinds          = {},
+                                                    size_t                          limit          = 8,
+                                                    bool                            print_guidance = true);
 const std::vector<std::string>& feature_kinds();
 // A mesh around a feature in world mm, grown by margin in every direction: its
 // bounding box, or a stack of short prisms that follows the feature's outline
