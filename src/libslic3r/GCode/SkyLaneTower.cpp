@@ -18,7 +18,6 @@
 #include "SkyLaneTower.hpp"
 #include "libslic3r/LocalesUtils.hpp"
 #include "libslic3r/GCodeWriter.hpp"
-#include "libslic3r/GCode/GCodeProcessor.hpp"
 #include <boost/log/trivial.hpp>
 #include "libslic3r/PrintConfig.hpp"
 #include "SkyLanePacker.hpp"
@@ -33,6 +32,7 @@
 #include <memory>
 #include <sstream>
 #include <tuple>
+#include <utility>
 #include <stdexcept>
 #include "libslic3r/ClipperUtils.hpp"
 
@@ -478,6 +478,7 @@ struct SkyLaneTower::Runtime
     // Lane schedule from the offline plan: segments (nozzle Z up to which, lanes in use), Z
     // ascending. 1 = lanes merged into one cell; merged and lanes zones may alternate.
     std::vector<std::pair<float, int>> schedule;
+    std::vector<SkyLane::Demand>       visits;
     std::map<long, std::vector<int>>   material_visits;
     int                                active_at(float z) const
     {
@@ -663,6 +664,17 @@ bool SkyLaneTower::plan(const PrintConfig&                                      
             peak_load[key.second] = std::max(peak_load[key.second], volume);
         for (auto& d : demand)
             d.present_blocks = rt->material_visits.at(std::lround(d.z * 10000.));
+    }
+    // The last purge of each material region can finish its grid before
+    // leaving this plane. A same-region change uses the incoming tool last.
+    std::vector<float> next_z(std::max(size_t(1), material_blocks.size()), 0.f);
+    auto               next_visit = [&](size_t tool, float z) {
+        const int block = p.tool_block.empty() ? 0 : p.tool_block.at(tool);
+        return std::exchange(next_z.at(block), z);
+    };
+    for (auto it = demand.rbegin(); it != demand.rend(); ++it) {
+        it->next_z     = next_visit(it->new_tool, it->z);
+        it->next_old_z = next_visit(it->old_tool, it->z);
     }
     for (const SkyLane::Demand& d : demand)
         if (d.volume > 0.f) {
@@ -964,6 +976,7 @@ bool SkyLaneTower::plan(const PrintConfig&                                      
         }
         rt->summary = sm.str();
     }
+    rt->visits = std::move(demand);
     return true;
 }
 
@@ -1063,6 +1076,14 @@ WipeTower::ToolChangeResult SkyLaneTower::place(const WipeTower::ToolChangeResul
     if (auto it = rt.material_visits.find(std::lround(d.z * 10000.)); it != rt.material_visits.end())
         d.present_blocks = it->second;
     const int idx = rt.placed++;
+    // Unexpected repeats or skipped slots still use incremental placement.
+    if (size_t(idx) < rt.visits.size()) {
+        const auto& planned = rt.visits[idx];
+        if (d.z == planned.z && d.old_tool == planned.old_tool && d.new_tool == planned.new_tool) {
+            d.next_z     = planned.next_z;
+            d.next_old_z = planned.next_old_z;
+        }
+    }
     if (d.volume > 0.f) { // emission vs plan
         ++rt.emitted_purges;
         const auto key = Runtime::purge_key(d);
@@ -1918,7 +1939,6 @@ WipeTower::ToolChangeResult SkyLaneTower::place(const WipeTower::ToolChangeResul
     // (whose first loop IS glued to the tower) ties ring, brim and tower into one piece.
     // Where the lanes are merged into one cell (simple zone) the ring stops: every cell pass
     // prints its own perimeter, glued to its grid, and that is the wall from there to the top.
-    bool wall_printed = false;
     {
         const double zl = src.print_z;
         // The ring only exists from the bed up to the first merged zone (there the cell's own
@@ -1973,7 +1993,6 @@ WipeTower::ToolChangeResult SkyLaneTower::place(const WipeTower::ToolChangeResul
             o << std::setprecision(3) << "G1 X" << off_pt.x() << " Y" << off_pt.y() << " F" << travel_feed << "\n";
             cur_xy = Vec2f(float(off_pt.x()), float(off_pt.y()));
             o << "; WIPE_TOWER_END\n";
-            wall_printed = true;
         } else if (!(partitioned && building_fence) && butt && rt.base_done && !rt.lanes->merged() &&
                    zl - rt.rib_top >= p.merged_reserve - 1e-6 && far_ok(zl)) {
             // lanes zone without ring: only the far part of the arms goes up (the roots
@@ -1989,42 +2008,39 @@ WipeTower::ToolChangeResult SkyLaneTower::place(const WipeTower::ToolChangeResul
             o << std::setprecision(3) << "G1 X" << off_pt.x() << " Y" << off_pt.y() << " F" << travel_feed << "\n";
             cur_xy = Vec2f(float(off_pt.x()), float(off_pt.y()));
             o << "; WIPE_TOWER_END\n";
-            wall_printed = true;
         }
     }
     if (!info.is_tc && passes.empty() && cur_z == new_z + z_off)
         o << "; SKYLANE visit (nothing to deposit)\n";
-    // leave Z where the dispatch believes it is (the TCR Z), never below a lane we could cross
-    // After the wall the nozzle stays up (it sits right above the ring it just printed): the
-    // dispatch then travels to the object layer, which is never below the ring top.
-    // and 0.2 ABOVE the highest thing of the tower (lanes, or the ring / arms just printed):
-    // a round fills the cell up to the nozzle, so leaving at that very height dragged the tip over
-    // the fresh purge and its drips (18 of 692 exits under 0.15 mm in BIGTEST-ADAPT-SMALL). The
-    // lift is vertical and inside the block; the dispatch reads this last Z (append_tcr2)
-    // and its own ramped Z hop starts from here.
-    {
-        const double hi = *std::max_element(rt.H.begin(), rt.H.end());
-        // (the arms / ring are not in rt.H: in a lanes zone their far part runs ahead of the lanes)
-        const double top   = std::max({double(new_z), hi, butt ? rt.rib_top : 0., rt.wall_top, wall_printed ? cur_z - z_off : 0.});
-        const double leave = top + 0.2 + z_off;
-        if (std::abs(cur_z - leave) > 1e-4)
-            o << std::setprecision(3) << "G1 Z" << leave << " F" << z_feed << "\n";
-    }
+    // Report the obstacle floor separately from the last deposition. The
+    // integration retracts here and combines clearance with the profile hop.
+    const double hi  = *std::max_element(rt.H.begin(), rt.H.end());
+    const double top = std::max({double(new_z), hi, rt.rib_top, rt.wall_top, cur_z - z_off});
 
     WipeTower::ToolChangeResult t = src;
     t.gcode                       = o.str();
     t.skylane_z                   = new_z; // print_z / layer_height stay nominal: they are lookup keys
     t.skylane_change_z            = outgoing.printed ? float(outgoing.z - z_off) : new_z;
+    t.skylane_exit_z              = float(cur_z - z_off);
+    t.skylane_safe_z              = float(top + 0.2);
     if (info.is_tc) {
         // Locate the actual first deposition, including fill/wall-only visits.
         // Loading earlier would ooze during the approach. Keep the deposition
         // feed explicit: unretraction changes the modal feed rate.
         std::ostringstream loaded;
-        bool               pending = false;
+        bool               pending = false, approaching = false;
         double             feed    = travel_feed;
         for (const std::string& line : split_lines(t.gcode)) {
             if (has(line, "[change_filament_gcode]"))
-                pending = true;
+                pending = approaching = true;
+            // The integration raises to at least this clearance after the
+            // macro. Only the descent *after* XY belongs to the raw pass.
+            if (approaching && is_xy_move(line))
+                approaching = false;
+            if (approaching && starts(line, "G1 Z") && !has(line, " E")) {
+                t.skylane_safe_z = std::max(t.skylane_safe_z, float(num_after(line, 'Z', 0.) - z_off));
+                continue;
+            }
             if (starts(line, "G1 "))
                 feed = num_after(line, 'F', feed);
             if (pending && is_xy_move(line) && num_after(line, 'E', 0.) > 0.) {
@@ -2041,10 +2057,7 @@ WipeTower::ToolChangeResult SkyLaneTower::place(const WipeTower::ToolChangeResul
     t.tool_change_start_pos = outgoing.printed ? outgoing.end : start;
     t.nozzle_change_result  = {};
     t.purge_volume          = info.is_tc ? float(rt.purge) : 0.f;
-    double final_z          = new_z + z_off;
-    GCodeProcessor::get_last_z_from_gcode(t.gcode, final_z);
-    t.skylane_safe_z = float(final_z - z_off);
-    t.skylane_ram    = outgoing.printed;
+    t.skylane_ram           = outgoing.printed;
     // dry park (append_tcr2): the outgoing tool wipes from the start point towards the
     // middle of the first pass's band, i.e. over what the incoming tool purges right after.
     if (info.is_tc && lead) {

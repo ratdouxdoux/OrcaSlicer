@@ -34,6 +34,9 @@ struct Demand
     size_t           new_tool       = 0;
     float            ramming_volume = 0.f; // outgoing-tool portion of volume
     std::vector<int> present_blocks;       // material blocks with a compatible tool visiting at this Z
+    // Next visit to each material region. Zero means no known successor.
+    // In a shared cell only next_z (the incoming tool's region) is needed.
+    float next_z = 0.f, next_old_z = 0.f;
 };
 
 struct Params
@@ -148,6 +151,7 @@ private:
     bool   place_material_blocks(const Demand& e, int idx, std::vector<Pass>& out);
     bool   place_lanes(const Demand& e, int idx, int first_lane, int end_lane, std::vector<Pass>& out);
     double band(int c, double t, double& y0, double& y1) const;
+    bool   round_expires(double z) const;
     void   close_round(std::vector<Pass>& out, int idx);
     void   push(std::vector<Pass>& out, int demand, int owner, int c, double h, double y0, double y1, bool solid);
 

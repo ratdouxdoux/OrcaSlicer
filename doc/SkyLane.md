@@ -63,8 +63,12 @@ equal width and depth**. Brims, ribs and cone outlines add to its footprint.
 independent lanes are not needed, their heights are brought together and
 purges occupy neighbouring strips within a shared round. A round is a tower deposition level; it is not
 necessarily one model layer or one tool change. The round has a shared outer
-wall. Unused space is closed with open grid, and the tower can split into lanes
-again when the schedule requires it.
+wall. If the next visit would have to finish the round before purging,
+the last compatible tool prints the remaining grid before leaving. For
+example, on a 0.20 mm layer with three changes, the third incoming tool
+can finish the grid at the height of the wall and model. This avoids
+returning one layer later to fill the strip. A round with room for more
+purges can still span several thin model layers.
 
 A join is delayed if levelling the lanes would require a pass thinner than the
 tower's minimum deposition height. The lanes remain independent until they can
@@ -208,16 +212,22 @@ interface temperature treatment. Incompatible enabled options stay visible
 so they can be disabled; slicing rejects unsupported combinations.
 
 Framework, brim chamfer, wall-filament selection, bridging distance and extra-flow controls are
-hidden while SkyLane is active. Tower rotation is supported. The G-code path
-lifts before crossing lanes and leaves the nozzle above the tower. The next
-object extrusion lowers it after travelling away. With ramming disabled,
+hidden while SkyLane is active. Tower rotation is supported. For travel
+between the model and the tower, the nozzle retracts before lifting. The
+move uses the active tool's Z hop and clears the tallest printed lane, rib
+or fence by at least 0.20 mm. These requirements share one lift. For example,
+when both surfaces are level and the configured hop is 0.40 mm, the nozzle
+crosses at 0.40 mm above the layer in either direction. A nozzle leaving
+a lower lane may need to climb farther. With ramming disabled,
 non-flexible outgoing tools can arrive retracted and wipe during the
 tool-change retraction. Profile macros remain responsible for docking.
 
-After a tool change, the incoming nozzle stays retracted during the approach
-and descent, then reloads immediately before its first deposition. It does
-not return to the outgoing nozzle's retract point to reload. Tower travel
-uses the configured travel speed, including the first-layer travel setting;
+After a tool change, the nozzle keeps any extra height provided by the
+printer's tool-change sequence. It travels to the starting XY position,
+descends to the first band in one move and reloads immediately before
+deposition. A profile that lifts 1.50 mm and returns to the same level
+therefore makes one 1.50 mm descent at the destination. Tower travel
+uses the configured travel speed, including the first-layer travel setting.
 Z moves use the configured Z travel speed, or the travel speed when Z is set
 to zero. These travel settings apply even when SkyLane profile speeds are off.
 

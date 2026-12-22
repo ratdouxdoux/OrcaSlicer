@@ -84,9 +84,13 @@ void Lanes::push(std::vector<Pass>& out, int demand, int owner, int c, double h,
     m_H[size_t(c)] += h;
 }
 
-// ends the merged cell's round: the part no purge reached is raised to the round top
-// (open grid; solid while the round is the first layer, it is the tower's base) and the whole
-// cell is level again.
+bool Lanes::round_expires(double z) const
+{
+    // Reserve one maximum layer step for closing a partly filled round.
+    return m_round_h > 0. && z - (m_H[0] + m_round_h) > std::max(m_p.max_pit - m_p.hmax, 0.) + 1e-9;
+}
+
+// Bring the unused strip up to the round top with an open grid or a solid bed layer.
 void Lanes::close_round(std::vector<Pass>& out, int idx)
 {
     if (m_round_h <= 0.)
@@ -233,15 +237,8 @@ bool Lanes::place(const Demand& e, int idx, std::vector<Pass>& out)
         const double reserve = std::min(m_p.merged_reserve, m_p.max_pit / 2);
         const double rise    = e.layer_h > 0.f ? std::min(double(e.layer_h), m_p.hmax) : m_p.hmax;
         const double limit   = std::min(reserve + m_p.hmax, std::max(m_p.max_pit - rise, reserve));
-        // An open round keeps taking purges while its top stays within the limit below the
-        // nozzle; once it lags more (one layer further and a purge would dip past the pit) it
-        // ends, and the next purge opens a taller one. (The part nobody purged is only ever
-        // printed by the closing pass, from the round top: its depth is not a dip.)
-        // the threshold is NOT `limit`: the closing pass is printed from the round top at
-        // the NEXT visit, one layer step higher, and the step the demand carries is not reliable
-        // (a thin effective height on a 0.2 layer: ALLIN closed a round 0.52 below the nozzle with
-        // a 0.4 pit). Worst step assumed = hmax, so the closing pass never dips past the pit.
-        if (m_round_h > 0. && z - (m_H[0] + m_round_h) > std::max(m_p.max_pit - m_p.hmax, 0.) + 1e-9)
+        // Retain the incremental fallback when a visit has no reliable lookahead.
+        if (round_expires(z))
             close_round(out, idx);
         // taper: between rounds the cell is level, so it may go on shallower from here.
         // What is left outside stays as it is: a lower neighbour is harmless.
@@ -356,6 +353,11 @@ bool Lanes::place(const Demand& e, int idx, std::vector<Pass>& out)
                 m_fill += W * m_depth * h * m_p.merged_density;
                 cell(h, e.new_tool);
             }
+        // If the next visit would have to close this same round before it
+        // could purge, lay its remaining grid now with the tool still mounted.
+        // Keep the original bed and bead height, including intentional dips.
+        if (e.next_z > z + Z_EPSILON && round_expires(e.next_z))
+            close_round(out, idx);
         return true;
     }
 
@@ -396,6 +398,10 @@ bool Lanes::place_material_blocks(const Demand& e, int idx, std::vector<Pass>& o
             cell.m_have_z0             = true;
             cell.m_z0                  = m_z0;
             part.active                = 1;
+            // An absent block may receive support from a different category.
+            // That tool's next visit says nothing about the absent block.
+            if (block == old_block || block == new_block)
+                part.next_z = before == e.new_tool ? e.next_z : e.next_old_z;
             const size_t start         = out.size();
             const double previous_fill = cell.m_fill;
             if (!cell.place(part, idx, out))

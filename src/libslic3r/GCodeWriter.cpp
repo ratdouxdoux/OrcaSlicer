@@ -1,8 +1,10 @@
 #include "GCodeWriter.hpp"
 #include "CustomGCode.hpp"
 #include <algorithm>
+#include <cmath>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <GCode/GCodeProcessor.hpp>
 
 #ifdef __APPLE__
@@ -881,6 +883,20 @@ std::string GCodeWriter::lift(LiftType lift_type, bool spiral_vase)
         }
     }
     return "";
+}
+
+std::string GCodeWriter::lift_to_clearance(double minimum_z, double restore_z, const std::string& comment)
+{
+    // A retraction normally defers its hop until travel_to_xyz(). For a
+    // separate XY crossing, consume it here and keep any higher macro lift.
+    const double target = std::max({m_pos.z(), minimum_z, restore_z + m_to_lift});
+    m_to_lift           = 0.;
+    m_lifted            = target - restore_z;
+    // On thin first layers, subtracting the hop can round above restore_z.
+    // Keep the requested plane inside will_move_z()'s closed lift interval.
+    if (target - m_lifted > restore_z)
+        m_lifted = std::nextafter(m_lifted, std::numeric_limits<double>::infinity());
+    return target > m_pos.z() + EPSILON ? _travel_to_z(target, comment) : std::string();
 }
 
 std::string GCodeWriter::unlift()

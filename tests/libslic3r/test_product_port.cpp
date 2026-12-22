@@ -138,6 +138,7 @@ TEST_CASE("Local-Z prime towers emit every planned layer and extrusion", "[Produ
     bool              gradient     = false;
     bool              skylane      = false;
     bool              ramming      = false;
+    bool              relative_hop = false;
     bool              local_z      = true;
     WipeTowerWallType skylane_wall = WipeTowerWallType::wtwRectangle;
     SECTION("Independent mixes at standard layer height") {}
@@ -167,6 +168,11 @@ TEST_CASE("Local-Z prime towers emit every planned layer and extrusion", "[Produ
     {
         skylane = true;
         local_z = false;
+    }
+    SECTION("SkyLane with a relative Z lift in the tool-change macro")
+    {
+        skylane = ramming = relative_hop = true;
+        local_z                          = false;
     }
     SECTION("SkyLane with gradients and single-pass intervals")
     {
@@ -206,6 +212,10 @@ TEST_CASE("Local-Z prime towers emit every planned layer and extrusion", "[Produ
     config.set("single_extruder_multi_material", false);
     config.set("prime_volume", 15.);
     config.set("machine_start_gcode", "G90\nM83\n");
+    if (relative_hop) {
+        config.set("change_filament_gcode", "G91\nG1 Z0.6 F600\nG1 Z0.9 F600\nT[next_extruder]\n");
+        config.option<ConfigOptionStrings>("filament_start_gcode")->values.assign(4, "; TEST_START_Z {layer_z}\n");
+    }
     config.option<ConfigOptionStrings>("filament_colour")->values  = colors;
     config.option<ConfigOptionFloats>("filament_diameter")->values = {1.75, 1.75, 1.75, 1.75};
     config.option<ConfigOptionFloats>("max_layer_height")->values  = {.30, .30, .30, .30};
@@ -305,6 +315,61 @@ TEST_CASE("Local-Z prime towers emit every planned layer and extrusion", "[Produ
                 for (const auto& change : layer)
                     planned_selections += change.is_tool_change;
         CHECK(selections == planned_selections);
+        if (relative_hop || local_z) {
+            GCodeReader reader;
+            reader.apply_config(config);
+            bool   inside = false, approaching = false, at_xy = false, leaving = false;
+            size_t descents = 0, arrivals = 0, exits = 0, starts = 0;
+            auto   check_approach = [&](GCodeReader& state, const GCodeReader::GCodeLine& move) {
+                if (relative_hop && move.cmd_is("G1") && (move.has_x() || move.has_y()))
+                    CHECK_FALSE(state.relative_xyz());
+                if (inside && move.raw().find("; TEST_START_Z ") == 0) {
+                    CHECK(std::stod(move.raw().substr(15)) + config.opt_float("z_offset") == Approx(state.z()).margin(.001));
+                    ++starts;
+                }
+                if (move.raw() == "; CP TOOLCHANGE START")
+                    inside = true;
+                if (move.raw() == "; CP TOOLCHANGE END") {
+                    inside  = false;
+                    leaving = true;
+                }
+                // The first XY crossing back to the model must stay level,
+                // including a return to a pass below the nominal layer.
+                if (leaving && move.cmd_is("G1") && (move.has_x() || move.has_y())) {
+                    INFO(move.raw());
+                    CHECK_FALSE(move.has_z());
+                    ++exits;
+                    leaving = false;
+                }
+                if (relative_hop && inside && move.cmd().size() > 1 && move.cmd().front() == 'T') {
+                    approaching = true;
+                    at_xy       = false;
+                    descents    = 0;
+                }
+                if (!approaching)
+                    return;
+                if (move.cmd_is("G1")) {
+                    if (move.has_z()) {
+                        CHECK(at_xy);
+                        CHECK(move.dist_Z(state) < 0.);
+                        ++descents;
+                    }
+                    if (move.has_x() && move.has_y())
+                        at_xy = true;
+                }
+                if (move.raw() == "; SKYLANE LOAD") {
+                    CHECK(descents == 1);
+                    ++arrivals;
+                    approaching = false;
+                }
+            };
+            REQUIRE(reader.parse_file(temporary.path.string(), check_approach));
+            CHECK(exits > 0);
+            if (relative_hop) {
+                CHECK(arrivals == selections);
+                CHECK(starts == selections);
+            }
+        }
         std::map<int, double>    expected_lengths;
         BoundingBoxf             expected_bounds, actual_bounds;
         const Eigen::Rotation2Dd rotation(config.opt_float("wipe_tower_rotation_angle") * M_PI / 180.);

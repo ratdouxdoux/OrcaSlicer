@@ -3,6 +3,7 @@
 #include "libslic3r/GCode/SkyLanePacker.hpp"
 #include "libslic3r/GCode/SkyLaneTower.hpp"
 #include "libslic3r/GCodeReader.hpp"
+#include "libslic3r/GCodeWriter.hpp"
 #include "libslic3r/PlaceholderParser.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Preset.hpp"
@@ -399,7 +400,8 @@ TEST_CASE("SkyLane ramps purge before the wall and resets cleanly between export
                         CHECK(volume >= 7. - .01);
                 });
                 CHECK(volume >= 15. - .05);
-                CHECK(reader.z() == Approx(t.skylane_safe_z).margin(.001));
+                CHECK(reader.z() == Approx(t.skylane_exit_z).margin(.001));
+                CHECK(t.skylane_safe_z >= reader.z() + .199);
                 CHECK(t.nozzle_change_result.gcode.empty());
                 CHECK(t.gcode.find("X999") == std::string::npos);
             }
@@ -985,6 +987,8 @@ TEST_CASE("Dips and purge rows clear previously printed rib corners", "[SkyLane]
             reader.y() = result.start_pos.y();
             reader.z() = result.skylane_z;
             reader.parse_buffer(result.gcode, [&](GCodeReader& state, const GCodeReader::GCodeLine& line) {
+                if (line.raw() == "[change_filament_gcode]")
+                    state.z() = result.skylane_safe_z; // minimum clearance supplied by the integration
                 if (line.raw() == "; SKYLANE base wall" || line.raw() == "; SKYLANE rib")
                     fence = true;
                 if (line.raw() == "; WIPE_TOWER_END")
@@ -1219,6 +1223,148 @@ TEST_CASE("SkyLane idle layers catch up in one full-height pass", "[SkyLane][Pac
     }
 }
 
+TEST_CASE("SkyLane finishes the shared grid on the last compatible purge of its plane", "[SkyLane][GCode][Packing]")
+{
+    auto config                                     = configuration(4);
+    config.prime_tower_width.value                  = 30.;
+    config.initial_layer_print_height.value         = .25;
+    config.prime_volume.value                       = 45.;
+    config.filament_multitool_ramming.values        = {true, true, true, true};
+    config.filament_multitool_ramming_volume.values = {5., 5., 5., 5.};
+    config.wipe_tower_wall_type.value               = WipeTowerWallType::wtwRib;
+    auto base                                       = visit(.25f, .25f, 0, 0);
+    base.gcode                                      = "; CP EMPTY GRID\n";
+    Layers nominal{{base}};
+    int    tool = 0;
+    for (int layer = 1; layer <= 12; ++layer) {
+        auto& changes = nominal.emplace_back();
+        for (int k = 1; k <= 3; ++k) {
+            const int next = layer % 2 ? 4 - k : (k + 1) % 4;
+            changes.push_back(visit(.25f + .2f * layer, .2f, tool, next, 30.));
+            tool = next;
+        }
+    }
+
+    SkyLaneTower tower;
+    REQUIRE(tower.plan(config, nominal, {}, 5.f));
+    for (size_t layer = 0; layer < nominal.size(); ++layer) {
+        const auto& changes = nominal[layer];
+        for (size_t i = 0; i < changes.size(); ++i) {
+            CAPTURE(layer, i);
+            const auto& change = changes[i];
+            const auto  placed = tower.place(change);
+            if (layer == 0)
+                continue;
+            const bool close_grid = layer + 1 < nominal.size() && i + 1 == changes.size();
+            const auto grid       = placed.gcode.find("kind=fill");
+            REQUIRE((grid != std::string::npos) == close_grid);
+            if (close_grid) {
+                CHECK(grid > placed.gcode.find("kind=purge"));
+                CHECK(placed.gcode.find("BAND tool=" + std::to_string(change.new_tool) + " kind=fill") != std::string::npos);
+            }
+            GCodeReader reader;
+            reader.apply_config(config);
+            reader.z() = placed.skylane_z;
+            reader.parse_buffer(placed.gcode, [&](GCodeReader& state, const GCodeReader::GCodeLine& line) {
+                if (line.extruding(state) && line.dist_XY(state) > .001)
+                    CHECK(state.z() == Approx(change.print_z).margin(.001));
+            });
+        }
+    }
+}
+
+TEST_CASE("SkyLane closes only the material region that runs out of clearance", "[SkyLane][Packing][Materials]")
+{
+    SkyLane::Params p;
+    p.tool_block      = {0, 1};
+    p.block_lane_ends = {1, 2};
+    p.block_last_z    = {1., 1.};
+    p.block_rounds    = true;
+    SkyLane::Lanes  lanes(p, 40.);
+    SkyLane::Demand change;
+    change.z              = .2f;
+    change.layer_h        = .2f;
+    change.old_tool       = 0;
+    change.new_tool       = 1;
+    change.ramming_volume = 5.f;
+    change.volume         = 20.f;
+    change.next_old_z     = .4f;
+    change.next_z         = .28f;
+    std::vector<SkyLane::Pass> passes;
+    REQUIRE(lanes.place(change, 0, passes));
+    REQUIRE(passes.size() == 3);
+    CHECK(passes[0].ramming);
+    CHECK(passes[1].demand < 0);
+    CHECK(passes[1].tool == 0);
+    CHECK(passes[1].ends_round);
+    CHECK(passes[1].z_base + passes[1].h == Approx(.2));
+    CHECK(passes[2].tool == 1);
+    CHECK_FALSE(passes[2].ends_round);
+
+    // The thin step still fits another purge on the existing foundation.
+    passes.clear();
+    change.z              = .28f;
+    change.old_tool       = 1;
+    change.ramming_volume = 0.f;
+    change.next_z         = .48f;
+    REQUIRE(lanes.place(change, 1, passes));
+    REQUIRE(passes.size() == 2);
+    CHECK(passes[0].demand == 1);
+    CHECK(passes[1].demand < 0);
+    CHECK(passes[1].tool == 1);
+    CHECK(passes[1].z_base + passes[1].h == Approx(.2));
+}
+
+TEST_CASE("SkyLane combines the profile hop and tower clearance before crossing", "[SkyLane][GCode]")
+{
+    auto config                      = configuration();
+    config.z_hop.values              = {.4, .65};
+    config.retract_lift_above.values = {0., 0.};
+    config.retract_lift_below.values = {0., 0.};
+    double   model                   = 150.25;
+    double   at = model, minimum = model + .2, expected = model + .4;
+    unsigned tool = 0;
+    SECTION("Configured clearance") {}
+    SECTION("Hop exceeds a thin first layer")
+    {
+        at = model = .16;
+        minimum    = model + .2;
+        expected   = model + .4;
+    }
+    SECTION("No profile hop still clears printed walls")
+    {
+        config.z_hop.values = {0., 0.};
+        expected            = minimum;
+    }
+    SECTION("Outgoing nozzle below the rib") { at -= .25; }
+    SECTION("Tall obstacle") { minimum = expected = model + .9; }
+    SECTION("A higher profile lift is retained") { at = expected = model + 1.5; }
+    SECTION("Incoming tool has its own hop")
+    {
+        tool     = 1;
+        expected = model + .65;
+    }
+    GCodeWriter writer;
+    writer.apply_print_config(config);
+    writer.set_extruders({0, 1});
+    writer.set_extruder(tool);
+    writer.set_position(Vec3d(1., 1., at));
+    CHECK(writer.lift().empty());
+    const auto clearance = writer.lift_to_clearance(minimum, model, "tower");
+    CHECK(clearance.empty() == (at == expected));
+    CHECK(writer.get_position().z() == Approx(expected));
+    CHECK(writer.get_zhop() == Approx(expected - model));
+    // The following object travel also requests a hop. It must remain level
+    // until the nozzle reaches the destination, then restore model Z once.
+    CHECK(writer.lift().empty());
+    const auto travel = writer.travel_to_xyz(Vec3d(100., 100., model));
+    CHECK(travel.find('Z') == std::string::npos);
+    CHECK(writer.get_position().z() == Approx(expected));
+    CHECK_FALSE(writer.unlift().empty());
+    CHECK(writer.get_position().z() == Approx(model));
+    CHECK(writer.unlift().empty());
+}
+
 TEST_CASE("SkyLane loads at the first incoming deposition after profile-speed travel", "[SkyLane][GCode]")
 {
     auto config                                     = configuration();
@@ -1272,6 +1418,8 @@ TEST_CASE("SkyLane loads at the first incoming deposition after profile-speed tr
                 }
                 if (!line.cmd_is("G1"))
                     return;
+                if (incoming && !first_xy)
+                    CHECK_FALSE(line.has_z());
                 if (incoming && !first_xy && (line.has_x() || line.has_y())) {
                     CHECK(line.has_x());
                     CHECK(line.has_y());

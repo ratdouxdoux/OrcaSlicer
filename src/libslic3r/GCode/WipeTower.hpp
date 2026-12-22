@@ -75,9 +75,11 @@ public:
         // Is this a priming extrusion? (If so, the wipe tower rotation & translation will not be applied later)
         bool                    priming;
         bool is_tool_change{ false };
-        // SkyLane owns its pass heights and ends at this clearance plane.
+        // SkyLane pass heights exclude the printer Z offset. The travel planner
+        // retracts at the exit height before moving to the clearance plane.
         // Negative means the conventional, single-plane tower integration.
-        float skylane_safe_z = -1.f;
+        float skylane_safe_z   = -1.f;
+        float skylane_exit_z   = -1.f;
         float skylane_z        = -1.f;
         float skylane_change_z = -1.f; // outgoing nozzle's height at the tool-change macro
         Vec2f skylane_park     = Vec2f::Zero();

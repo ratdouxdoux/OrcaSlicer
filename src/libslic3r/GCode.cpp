@@ -5,6 +5,7 @@
 #include "libslic3r.h"
 #include "I18N.hpp"
 #include "GCode.hpp"
+#include "GCodeReader.hpp"
 #include "LocalZ/LocalZSchedule.hpp"
 #include "LocalZ/LocalZMaskPreparation.hpp"
 #include "LocalZ/LocalZClipper.hpp"
@@ -780,16 +781,19 @@ std::string WipeTowerIntegration::append_skylane_tcr(GCode& gcodegen, const Wipe
     const Vec2f  change_entry  = Eigen::Rotation2Df(angle) * tcr.tool_change_start_pos + translation;
     const Point  change_object = wipe_tower_point_to_object_point(gcodegen, change_entry);
     const bool   dry           = SkyLaneTower::dry_arrival(gcodegen.config(), writer, tcr, tcr.new_tool, tcr.is_tool_change);
-    const double safe_z        = std::max(writer.get_position().z(), double(tcr.skylane_safe_z) + gcodegen.config().z_offset.value);
+    const double z_offset      = gcodegen.config().z_offset.value;
+    const double safe_z        = double(tcr.skylane_safe_z) + z_offset;
+    const double model_z       = gcodegen.m_nominal_z;
 
     // Finish the object's wipe before changing height, then cross the tower
     // above every lane before descending to the first pass.
     std::string gcode = gcodegen.retract(false, false);
     gcodegen.m_wipe.reset_path();
-    gcode += writer.travel_to_z(safe_z, "SkyLane clearance", true);
+    gcode += writer.lift_to_clearance(safe_z, model_z, "SkyLane clearance");
     gcode += writer.travel_to_xy(gcodegen.point_to_gcode(entry_object), "Travel to SkyLane");
     gcodegen.set_last_pos(entry_object);
-    gcode += writer.travel_to_z(double(tcr.skylane_z) + gcodegen.config().z_offset.value, "SkyLane entry", true);
+    gcode += writer.travel_to_z(double(tcr.skylane_z) + z_offset, "SkyLane entry", true);
+    gcodegen.m_need_change_layer_lift_z = false;
     if (!dry)
         gcode += gcodegen.unretract();
 
@@ -797,7 +801,7 @@ std::string WipeTowerIntegration::append_skylane_tcr(GCode& gcodegen, const Wipe
     if (tcr.is_tool_change) {
         // Ramming ends here before the placeholder. Synchronize the writer so
         // profile macros see the physical position at that instant.
-        writer.travel_to_z(double(tcr.skylane_change_z) + gcodegen.config().z_offset.value, {}, true);
+        writer.travel_to_z(double(tcr.skylane_change_z) + z_offset, {}, true);
         writer.travel_to_xy(gcodegen.point_to_gcode(change_object));
         gcodegen.set_last_pos(change_object);
         if (dry && tcr.skylane_has_park) {
@@ -805,18 +809,19 @@ std::string WipeTowerIntegration::append_skylane_tcr(GCode& gcodegen, const Wipe
             gcodegen.m_wipe.path = Polyline{entry_object, wipe_tower_point_to_object_point(gcodegen, target)};
         }
         change = gcodegen.set_extruder(unsigned(tcr.new_tool), tcr.print_z, false);
-        change += writer.travel_to_z(safe_z, "SkyLane clearance after tool change", true);
+        change += writer.lift_to_clearance(safe_z, model_z, "SkyLane clearance after tool change");
     }
     DynamicConfig overrides;
     overrides.set_key_value("change_filament_gcode", new ConfigOptionString(change));
     overrides.set_key_value("layer_num", new ConfigOptionInt(gcodegen.m_layer_index));
     overrides.set_key_value("layer_z", new ConfigOptionFloat(tcr.print_z));
-    overrides.set_key_value("toolchange_z", new ConfigOptionFloat(double(tcr.skylane_change_z) + gcodegen.config().z_offset.value));
-    overrides.set_key_value("z_offset", new ConfigOptionFloat(gcodegen.config().z_offset.value));
+    overrides.set_key_value("toolchange_z", new ConfigOptionFloat(double(tcr.skylane_change_z) + z_offset));
+    overrides.set_key_value("z_offset", new ConfigOptionFloat(z_offset));
     // Writer moves use world coordinates and subtract the plate offset. Raw
     // tower G-code must make the same conversion explicitly.
     std::string transformed = post_process_wipe_tower_moves(tcr, translation - writer.get_xy_offset(), angle);
-    if (const size_t load = transformed.find(SkyLaneTower::load_marker()); load != std::string::npos)
+    const size_t load        = transformed.find(SkyLaneTower::load_marker());
+    if (load != std::string::npos)
         transformed.insert(load + std::strlen(SkyLaneTower::load_marker()), writer.unretract());
     std::string       expanded;
     unescape_string_cstyle(gcodegen.placeholder_parser_process("skylane_gcode", transformed, tcr.new_tool, &overrides), expanded);
@@ -829,16 +834,17 @@ std::string WipeTowerIntegration::append_skylane_tcr(GCode& gcodegen, const Wipe
         gcodegen.m_pa_processor->resetPreviousPA(pressure);
     }
 
-    // Synchronize with the final raw move, which leaves the nozzle above the
-    // highest lane, fence, or rib. The object travel must start at that height.
-    writer.travel_to_z(double(tcr.skylane_safe_z) + gcodegen.config().z_offset.value, {}, true);
+    // A change with no incoming deposition is still at the macro's height.
+    // Otherwise synchronize at the last bead, retract there, then lift once.
+    if (!tcr.is_tool_change || load != std::string::npos)
+        writer.travel_to_z(double(tcr.skylane_exit_z) + z_offset, {}, true);
     const Vec2f exit        = Eigen::Rotation2Df(angle) * tcr.end_pos + translation;
     const Point exit_object = wipe_tower_point_to_object_point(gcodegen, exit);
     writer.travel_to_xy(gcodegen.point_to_gcode(exit_object));
     gcodegen.set_last_pos(exit_object);
     gcodegen.m_wipe.reset_path();
-    gcode += writer.retract();
-    // Keep the nozzle above the tower. The next object extrusion lowers it after travel.
+    gcode += gcodegen.retract(false, false);
+    gcode += writer.lift_to_clearance(safe_z, model_z, "Leave SkyLane");
     gcodegen.m_avoid_crossing_perimeters.use_external_mp_once();
     return gcode;
 }
@@ -6440,9 +6446,13 @@ LayerResult GCode::process_layer(const Print& print,
                                      << " pass_flow_height=" << pass_plan.flow_height
                                      << " extruder=" << local_extruder_id;
             const bool skylane_lower_later = print.wipe_tower_data().skylane != nullptr && pass_z < m_writer.get_position().z() - EPSILON;
-            if (skylane_lower_later)
+            if (skylane_lower_later) {
                 gcode += this->retract(false, false, LiftType::NormalLift);
-            else if (std::abs(m_writer.get_position().z() - pass_z) > EPSILON) {
+                // The tower exit lift was relative to the nominal layer. Keep its
+                // height across XY even when the next object pass is lower.
+                if (m_writer.get_zhop() > EPSILON)
+                    gcode += m_writer.lift_to_clearance(m_writer.get_position().z(), pass_z, "SkyLane to Local-Z pass");
+            } else if (std::abs(m_writer.get_position().z() - pass_z) > EPSILON) {
                 gcode += this->retract(false, false, LiftType::NormalLift);
                 gcode += m_writer.travel_to_z(pass_z, "Local-Z path pass");
             }
@@ -7124,10 +7134,17 @@ std::string GCode::change_layer(coordf_t print_z)
         gcode += m_writer.travel_to_z(z, comment.str());
     }
 
-    m_need_change_layer_lift_z = true;
-
-    m_nominal_z                 = z;
-    m_writer.get_position().z() = z;
+    m_nominal_z = z;
+    if (m_last_processor_extrusion_role == erWipeTower && m_writer.get_zhop() > EPSILON && m_curr_print != nullptr &&
+        m_curr_print->wipe_tower_data().skylane != nullptr) {
+        // A layer can end on the tower. Preserve the physical hop until the
+        // first path on the next layer reaches the object.
+        gcode += m_writer.lift_to_clearance(m_writer.get_position().z(), z, "SkyLane layer change");
+        m_need_change_layer_lift_z = false;
+    } else {
+        m_need_change_layer_lift_z  = true;
+        m_writer.get_position().z() = z;
+    }
 
     // forget last wiping path as wiping after raising Z is pointless
     // BBS. Dont forget wiping path to reduce stringing.
@@ -8928,6 +8945,8 @@ std::string GCode::set_extruder(unsigned int extruder_id, double print_z, bool b
     // BBS. Should be placed before retract.
     m_toolchange_count++;
 
+    const bool   skylane        = m_curr_print != nullptr && m_curr_print->wipe_tower_data().skylane != nullptr;
+    const double change_start_z = m_writer.get_position().z();
     // prepend retraction on the current extruder
     std::string gcode = this->retract(true, false);
 
@@ -9074,7 +9093,7 @@ std::string GCode::set_extruder(unsigned int extruder_id, double print_z, bool b
             m_writer.set_current_position_clear(false);
             // BBS: check whether custom gcode changes the z position. Update if changed
             double temp_z_after_tool_change;
-            if (GCodeProcessor::get_last_z_from_gcode(toolchange_gcode_parsed, temp_z_after_tool_change)) {
+            if (!skylane && GCodeProcessor::get_last_z_from_gcode(toolchange_gcode_parsed, temp_z_after_tool_change)) {
                 Vec3d pos = m_writer.get_position();
                 pos(2)    = temp_z_after_tool_change;
                 m_writer.set_position(pos);
@@ -9108,6 +9127,19 @@ std::string GCode::set_extruder(unsigned int extruder_id, double print_z, bool b
     this->placeholder_parser().set("retraction_distance_when_cut", m_config.retraction_distances_when_cut.get_at(extruder_id));
     this->placeholder_parser().set("long_retraction_when_cut", m_config.long_retractions_when_cut.get_at(extruder_id));
 
+    // Include the initial selection and any relative lifts in the outgoing
+    // profile. The incoming filament's layer_z must see the actual height.
+    auto sync_skylane_z = [&](const std::string& moves, double start_z) {
+        GCodeReader macro;
+        macro.z() = float(start_z);
+        macro.parse_buffer(moves);
+        if (macro.relative_xyz())
+            gcode += "G90\n";
+        m_writer.get_position().z() = macro.z();
+    };
+    if (skylane)
+        sync_skylane_z(gcode, change_start_z);
+
     // Append the filament start G-code.
     const std::string& filament_start_gcode = m_config.filament_start_gcode.get_at(extruder_id);
     if (!filament_start_gcode.empty()) {
@@ -9117,8 +9149,11 @@ std::string GCode::set_extruder(unsigned int extruder_id, double print_z, bool b
         config.set_key_value("layer_z", new ConfigOptionFloat(this->writer().get_position().z() - m_config.z_offset.value));
         config.set_key_value("max_layer_z", new ConfigOptionFloat(m_max_layer_z));
         config.set_key_value("filament_extruder_id", new ConfigOptionInt(int(extruder_id)));
-        gcode += this->placeholder_parser_process("filament_start_gcode", filament_start_gcode, extruder_id, &config);
+        const auto start = this->placeholder_parser_process("filament_start_gcode", filament_start_gcode, extruder_id, &config);
+        gcode += start;
         check_add_eol(gcode);
+        if (skylane)
+            sync_skylane_z(start, m_writer.get_position().z());
     }
     // Set the new extruder to the operating temperature.
     if (m_ooze_prevention.enable)
